@@ -26,6 +26,7 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -74,6 +75,20 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private TextView tvHomeAccount;
     private TextView tvHomeLive;
     private TextView tvSideLive;
+    // Lista "Ao vivo agora" no Início + opção de esconder a própria
+    // live pública da lista (Fazer live).
+    private LinearLayout liveNowList;
+    private TextView tvLiveNowEmpty;
+    private CheckBox cbShowInList;
+    private final Runnable liveNowRefresh = new Runnable() {
+        @Override
+        public void run() {
+            if (currentPage == 0) {
+                refreshLiveNow();
+                handler.postDelayed(this, 30000);
+            }
+        }
+    };
     private Button btHomeLogin;
     private Bitmap cachedLogo;
     private android.view.View cardPlatform;
@@ -286,6 +301,18 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         tvHomeLive.setGravity(Gravity.CENTER);
         hero.addView(tvHomeLive);
         pageHome.addView(hero);
+
+        // Quem está fazendo live pública pelo aplicativo agora:
+        // tocar num nome abre a live para assistir.
+        LinearLayout liveNowCard = card();
+        liveNowCard.addView(section("🔴 Ao vivo agora"));
+        tvLiveNowEmpty = label("Ninguém ao vivo agora pelo OBS Live VR.",
+                16, Color.LTGRAY);
+        liveNowCard.addView(tvLiveNowEmpty);
+        liveNowList = new LinearLayout(this);
+        liveNowList.setOrientation(LinearLayout.VERTICAL);
+        liveNowCard.addView(liveNowList);
+        pageHome.addView(liveNowCard);
 
         pageConta.addView(groupHeader("CONTA E REGISTRO"));
         LinearLayout platformCard = card();
@@ -505,6 +532,24 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbPrivacyUnlisted.setChecked("unlisted".equals(savedPrivacy));
         rbPrivacyPrivate.setChecked("private".equals(savedPrivacy));
         liveCard.addView(privacy);
+        cbShowInList = new CheckBox(this);
+        cbShowInList.setText("Mostrar minha live pública na lista "
+                + "\"Ao vivo agora\" do aplicativo");
+        cbShowInList.setTextColor(Color.WHITE);
+        cbShowInList.setTextSize(17);
+        cbShowInList.setTypeface(Typeface.DEFAULT_BOLD);
+        cbShowInList.setPadding(26, 22, 26, 22);
+        cbShowInList.setMinHeight(88);
+        cbShowInList.setChecked(prefs.getBoolean("show_in_live_list", true));
+        cbShowInList.setOnCheckedChangeListener((v, checked) -> {
+            prefs.edit().putBoolean("show_in_live_list", checked).apply();
+            LivePresence.setVisible(checked);
+        });
+        liveCard.addView(cbShowInList);
+        liveCard.addView(label("Quem abrir o OBS Live VR vê seu canal "
+                + "na tela inicial e pode tocar para assistir. Live "
+                + "privada ou não listada nunca aparece na lista.",
+                14, Color.LTGRAY));
         tvLiveLink = label("", 16, Color.rgb(140, 210, 255));
         tvLiveLink.setTextIsSelectable(true);
         liveCard.addView(tvLiveLink);
@@ -584,6 +629,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             Intent svc = new Intent(this, LiveService.class);
             svc.setAction("STOP");
             startService(svc);
+            LivePresence.end();
             ChatReader.get().stop();
             ChatReader.get().clearHistory();
             chatLog.setLength(0);
@@ -1616,6 +1662,25 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             svc.putExtra("url", url);
         }
         startForegroundService(svc);
+        if (requestCode == REQ_CAPTURE_LIVE) {
+            // Anuncia na lista "Ao vivo agora" só live pública com
+            // link conhecido: YouTube pela conta (privacidade
+            // pública) ou Twitch pelo nome do canal. Chave manual do
+            // YouTube não tem link/canal aqui, então não anuncia.
+            boolean showInList = prefs.getBoolean("show_in_live_list", true);
+            String title = etTitle.getText().toString().trim();
+            if (accountLive && "public".equals(privacy())) {
+                LivePresence.begin(ytAuth.channelName(), title, "youtube",
+                        ytLive.liveUrl(), showInList);
+            } else if (!rbYoutube.isChecked()
+                    && !etChannel.getText().toString().trim().isEmpty()) {
+                String channel = etChannel.getText().toString().trim();
+                LivePresence.begin(channel, title, "twitch",
+                        "https://www.twitch.tv/"
+                                + channel.toLowerCase(Locale.ROOT),
+                        showInList);
+            }
+        }
         if (accountLive) {
             tvYouTubeStatus.setText("Live programada no YouTube, "
                     + "aguardando a imagem chegar...");
@@ -1749,6 +1814,39 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         });
     }
 
+    // Atualiza a lista "Ao vivo agora" do Início sem travar a tela:
+    // busca em segundo plano e monta um botão por live.
+    private void refreshLiveNow() {
+        if (liveNowList == null) return;
+        LivePresence.fetchList(lives -> {
+            if (liveNowList == null) return;
+            liveNowList.removeAllViews();
+            if (tvLiveNowEmpty != null) {
+                tvLiveNowEmpty.setVisibility(lives.isEmpty()
+                        ? android.view.View.VISIBLE
+                        : android.view.View.GONE);
+            }
+            for (LivePresence.LiveNow live : lives) {
+                String platformName = "twitch".equals(live.platform)
+                        ? "Twitch" : "YouTube";
+                String text = "🔴  " + live.channel
+                        + (live.title.isEmpty() ? "" : " — " + live.title)
+                        + "  (" + platformName + ")";
+                Button item = button(text);
+                item.setOnClickListener(v -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW,
+                                Uri.parse(live.url)));
+                    } catch (Exception e) {
+                        Toast.makeText(this, "Não consegui abrir a live "
+                                + "neste aparelho.", Toast.LENGTH_LONG).show();
+                    }
+                });
+                liveNowList.addView(item);
+            }
+        });
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -1756,6 +1854,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         refreshLiveLink();
         refreshNoticeStatus();
         handler.post(tick);
+        if (currentPage == 0) {
+            handler.removeCallbacks(liveNowRefresh);
+            handler.post(liveNowRefresh);
+        }
     }
 
     @Override
@@ -2038,6 +2140,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         if (mainScroll != null) {
             mainScroll.post(() -> mainScroll.scrollTo(0, 0));
         }
+        // Lista "Ao vivo agora": atualiza ao abrir o Início e a
+        // cada 30 segundos enquanto estiver nele.
+        handler.removeCallbacks(liveNowRefresh);
+        if (page == 0) handler.post(liveNowRefresh);
     }
 
     private void styleNav(Button button, boolean selected) {
