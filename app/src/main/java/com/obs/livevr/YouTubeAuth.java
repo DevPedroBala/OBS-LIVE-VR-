@@ -2,6 +2,8 @@ package com.obs.livevr;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
+import android.util.Base64;
 
 import org.json.JSONObject;
 
@@ -13,21 +15,36 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-// Login com a conta do YouTube pelo fluxo OAuth 2.0 de dispositivos de
-// entrada limitada (o mesmo das TVs): o app pede um código, mostra o
-// código e o endereço google.com/device na tela, a pessoa autoriza no
-// celular e o app fica perguntando até receber o token. O refresh token
-// fica salvo só neste aparelho.
+// Login com a conta do YouTube, de dois jeitos que produzem o mesmo
+// estado logado (refresh token salvo só neste aparelho):
 //
-// Quem baixa o app não configura nada: o pedido passa pelo servidor do
-// OBS Live VR (GoogleConfig.AUTH_BASE_URL), que guarda o segredo do
-// cliente OAuth e conversa com o Google. Se o servidor ainda não estiver
-// configurado e houver uma credencial manual salva neste aparelho
-// (reserva escondida, segurando o botão de login), o app fala direto com
-// o Google com ela, para não quebrar a conta de quem já usava assim.
+// 1. Direto (principal): o botão abre o navegador do Quest na tela de
+//    contas do Google (authorization code com PKCE, cliente OAuth tipo
+//    Android, sem segredo). A pessoa escolhe a conta ali mesmo e o
+//    Google volta para o app pelo esquema de URL personalizado
+//    (GoogleConfig.DIRECT_REDIRECT_URI).
+// 2. Por código (alternativa): fluxo de dispositivos de entrada
+//    limitada (o mesmo das TVs): o app mostra um código, a pessoa
+//    autoriza em google.com/device no celular e o app fica perguntando
+//    até receber o token.
+//
+// Quem baixa o app não configura nada: no login por código o pedido
+// passa pelo servidor do OBS Live VR (GoogleConfig.AUTH_BASE_URL), que
+// guarda o segredo do cliente OAuth de TV e conversa com o Google. Se
+// o servidor ainda não estiver configurado e houver uma credencial
+// manual salva neste aparelho (reserva escondida, segurando o botão de
+// login), o app fala direto com o Google com ela, para não quebrar a
+// conta de quem já usava assim.
+//
+// O tipo de login que gerou o refresh token salvo fica guardado
+// ("yt_auth_kind"): token do login direto renova com o cliente
+// Android; token antigo (sem essa marca) continua renovando pelo
+// servidor, para a conta já conectada não cair na atualização.
 public class YouTubeAuth {
     public interface LoginCallback {
         // Código para mostrar na tela enquanto espera a autorização.
@@ -44,6 +61,8 @@ public class YouTubeAuth {
         void onError(String message);
     }
 
+    private static final String AUTH_URL =
+            "https://accounts.google.com/o/oauth2/v2/auth";
     private static final String DEVICE_CODE_URL =
             "https://oauth2.googleapis.com/device/code";
     private static final String TOKEN_URL =
@@ -103,7 +122,133 @@ public class YouTubeAuth {
                 .remove("yt_access_token")
                 .remove("yt_access_expires")
                 .remove("yt_channel_name")
+                .remove("yt_auth_kind")
+                .remove("yt_direct_verifier")
+                .remove("yt_direct_state")
                 .apply();
+    }
+
+    // ---------- login direto (tela de contas no navegador) ----------
+    // Monta o endereço da tela de contas do Google e guarda o
+    // verificador do PKCE e o estado neste aparelho (sobrevive se o
+    // sistema fechar o app enquanto o navegador está na frente).
+    public String directLoginUrl() {
+        String verifier = randomUrlSafe(64);
+        String state = randomUrlSafe(24);
+        prefs.edit()
+                .putString("yt_direct_verifier", verifier)
+                .putString("yt_direct_state", state)
+                .apply();
+        return AUTH_URL
+                + "?client_id=" + encode(GoogleConfig.ANDROID_CLIENT_ID)
+                + "&redirect_uri=" + encode(GoogleConfig.DIRECT_REDIRECT_URI)
+                + "&response_type=code"
+                + "&scope=" + encode(GoogleConfig.SCOPE)
+                + "&code_challenge=" + encode(codeChallenge(verifier))
+                + "&code_challenge_method=S256"
+                + "&state=" + encode(state)
+                + "&access_type=offline"
+                // Escolher a conta sempre (trocar de conta funciona) e
+                // consentir de novo, para o Google devolver também o
+                // refresh token que mantém a conta conectada.
+                + "&prompt=" + encode("select_account consent");
+    }
+
+    // Volta do navegador pelo esquema personalizado: confere o estado,
+    // troca o código pelos tokens (cliente Android, sem segredo, com o
+    // verificador do PKCE) e deixa a conta conectada igual ao login
+    // por código.
+    public void handleDirectRedirect(Uri data, LoginCallback callback) {
+        String error = data.getQueryParameter("error");
+        String code = data.getQueryParameter("code");
+        String state = data.getQueryParameter("state");
+        String expectedState = prefs.getString("yt_direct_state", "");
+        String verifier = prefs.getString("yt_direct_verifier", "");
+        prefs.edit()
+                .remove("yt_direct_verifier")
+                .remove("yt_direct_state")
+                .apply();
+        if (error != null && !error.isEmpty()) {
+            callback.onError("access_denied".equals(error)
+                    ? "A autorização foi recusada na tela do Google. "
+                    + "Toque em entrar de novo e aceite para continuar, "
+                    + "ou use o botão \"Entrar com código no celular\"."
+                    : "O Google não concluiu o login direto (" + error
+                    + "). Tente de novo ou use o botão \"Entrar com "
+                    + "código no celular\".");
+            return;
+        }
+        if (code == null || code.isEmpty() || verifier.isEmpty()
+                || expectedState.isEmpty()
+                || !expectedState.equals(state)) {
+            callback.onError("A resposta do Google não bateu com o "
+                    + "pedido de login. Toque em entrar de novo, ou use "
+                    + "o botão \"Entrar com código no celular\".");
+            return;
+        }
+        Thread thread = new Thread(() -> {
+            try {
+                Map<String, String> form = new LinkedHashMap<>();
+                form.put("client_id", GoogleConfig.ANDROID_CLIENT_ID);
+                form.put("code", code);
+                form.put("code_verifier", verifier);
+                form.put("grant_type", "authorization_code");
+                form.put("redirect_uri", GoogleConfig.DIRECT_REDIRECT_URI);
+                JSONObject token = postForm(TOKEN_URL, form);
+                if (!token.has("access_token")) {
+                    callback.onError(friendlyError(token)
+                            + " Se continuar assim, use o botão \"Entrar "
+                            + "com código no celular\".");
+                    return;
+                }
+                if (token.optString("refresh_token", "").isEmpty()) {
+                    callback.onError("O Google entrou, mas não devolveu "
+                            + "o token que mantém a conta conectada. "
+                            + "Toque em entrar de novo e aceite tudo, ou "
+                            + "use o botão \"Entrar com código no "
+                            + "celular\".");
+                    return;
+                }
+                saveTokens(token, "direct");
+                String name = fetchChannelName(
+                        token.optString("access_token"));
+                prefs.edit().putString("yt_channel_name", name).apply();
+                callback.onLoggedIn(name);
+            } catch (Exception e) {
+                callback.onError("Não consegui concluir o login direto: "
+                        + safeMessage(e) + ". Confira a internet do "
+                        + "Quest, tente de novo ou use o botão \"Entrar "
+                        + "com código no celular\".");
+            }
+        }, "youtube-direct-login");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static String randomUrlSafe(int bytes) {
+        byte[] raw = new byte[bytes];
+        new SecureRandom().nextBytes(raw);
+        return Base64.encodeToString(raw,
+                Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+    }
+
+    private static String codeChallenge(String verifier) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(verifier.getBytes(StandardCharsets.US_ASCII));
+            return Base64.encodeToString(digest,
+                    Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String encode(String value) {
+        try {
+            return URLEncoder.encode(value, "UTF-8");
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public void cancelLogin() {
@@ -173,7 +318,7 @@ public class YouTubeAuth {
                     token = postForm(TOKEN_URL, poll);
                 }
                 if (token.has("access_token")) {
-                    saveTokens(token);
+                    saveTokens(token, "device");
                     String name = fetchChannelName(token.optString("access_token"));
                     prefs.edit().putString("yt_channel_name", name).apply();
                     callback.onLoggedIn(name);
@@ -239,7 +384,15 @@ public class YouTubeAuth {
             throw new Exception("Você ainda não entrou com a conta do YouTube.");
         }
         JSONObject token = null;
-        if (!useManualCredential()) {
+        if ("direct".equals(prefs.getString("yt_auth_kind", ""))) {
+            // Token do login direto: renova com o cliente Android,
+            // sem segredo e sem passar pelo servidor.
+            Map<String, String> form = new LinkedHashMap<>();
+            form.put("client_id", GoogleConfig.ANDROID_CLIENT_ID);
+            form.put("refresh_token", refresh);
+            form.put("grant_type", "refresh_token");
+            token = postForm(TOKEN_URL, form);
+        } else if (!useManualCredential()) {
             try {
                 token = postToAuthServer("/auth/refresh",
                         new JSONObject().put("refresh_token", refresh));
@@ -271,11 +424,13 @@ public class YouTubeAuth {
             }
             throw new Exception(friendlyError(token));
         }
-        saveTokens(token);
+        saveTokens(token, null);
         return token.optString("access_token");
     }
 
-    private void saveTokens(JSONObject token) {
+    // kind: "direct" ou "device" quando o login acabou de acontecer;
+    // null na renovação, para manter o tipo que já estava salvo.
+    private void saveTokens(JSONObject token, String kind) {
         SharedPreferences.Editor editor = prefs.edit()
                 .putString("yt_access_token", token.optString("access_token"))
                 .putLong("yt_access_expires", System.currentTimeMillis()
@@ -283,6 +438,9 @@ public class YouTubeAuth {
         String refresh = token.optString("refresh_token", "");
         if (!refresh.isEmpty()) {
             editor.putString("yt_refresh_token", refresh);
+        }
+        if (kind != null) {
+            editor.putString("yt_auth_kind", kind);
         }
         editor.apply();
     }
