@@ -108,3 +108,7 @@ YouTube (na primeira vez pode levar até 24 horas após ativar).
 - TikTok com servidor + chave (a chave muda a cada live e a conta precisa da aprovação do TikTok). Live só no TikTok sai em pé 9:16.
 - Seleção múltipla de plataformas: YouTube + Twitch + TikTok ao mesmo tempo, um codificador só, estado de cada destino na tela; se um cair, os outros continuam.
 - Chat do YouTube e da Twitch juntos no painel, na notificação e na voz, indicando a plataforma.
+
+## Login direto da Twitch
+- Botão "Entrar com a conta da Twitch": código em twitch.tv/activate, token só no aparelho, chave automática pela API e título da live enviado do app.
+- A Twitch exige registrar um aplicativo uma vez em dev.twitch.tv e colar o Client ID público na página Conta (configuração única). Segredo nunca entra no app. A chave manual continua como alternativa.

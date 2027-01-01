@@ -135,6 +135,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private EditText etTiktokServer;
     private EditText etTiktokKey;
     private EditText etTiktokUser;
+    private TwitchAuth twitchAuth;
+    private Button btTwitchLogin;
+    private TextView tvTwitchStatus;
+    private EditText etTwitchClientId;
+    private String pendingTwitchKey;
     private android.view.View ytAccountSection;
     private android.view.View twitchAccountSection;
     private android.view.View tiktokAccountSection;
@@ -192,6 +197,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         prefs = getSharedPreferences("obs_live_vr", MODE_PRIVATE);
         ytAuth = new YouTubeAuth(this);
         ytLive = new YouTubeLive(this, ytAuth);
+        twitchAuth = new TwitchAuth(this);
         updater = new UpdateChecker(this);
         updater.register();
 
@@ -415,11 +421,32 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         LinearLayout twitchSection = new LinearLayout(this);
         twitchSection.setOrientation(LinearLayout.VERTICAL);
         twitchAccountSection = twitchSection;
-        twitchSection.addView(label("Na Twitch a live entra com a sua chave "
-                + "de transmissão. Pegue a chave no painel da Twitch "
-                + "(dashboard.twitch.tv, em Configurações > Transmissão) "
-                + "e cole aqui. Ela fica salva só neste Quest.", 15,
+        twitchSection.addView(label("Entre com a sua conta da Twitch e "
+                + "o aplicativo pega a chave sozinho, sem colar nada. "
+                + "O login abre um código para digitar em "
+                + "twitch.tv/activate, igual ao login do YouTube. "
+                + "Se preferir, continue colando a chave manual mais "
+                + "abaixo.", 15, Color.LTGRAY));
+        btTwitchLogin = button("Entrar com a conta da Twitch");
+        btTwitchLogin.setOnClickListener(v -> startTwitchLogin());
+        twitchSection.addView(btTwitchLogin);
+        tvTwitchStatus = label("", 15, Color.LTGRAY);
+        twitchSection.addView(tvTwitchStatus);
+        twitchSection.addView(label("ID do aplicativo da Twitch "
+                + "(configuração única, só se o login pedir):", 14,
                 Color.LTGRAY));
+        etTwitchClientId = new EditText(this);
+        etTwitchClientId.setHint("Client ID de dev.twitch.tv (público)");
+        etTwitchClientId.setTextColor(Color.WHITE);
+        etTwitchClientId.setHintTextColor(Color.GRAY);
+        etTwitchClientId.setTextSize(16);
+        etTwitchClientId.setText(prefs.getString("twitch_client_id", ""));
+        fieldStyle(etTwitchClientId);
+        twitchSection.addView(etTwitchClientId, matchWrap());
+        twitchSection.addView(label("Alternativa manual: nome do canal "
+                + "e chave de transmissão (dashboard.twitch.tv, em "
+                + "Configurações > Transmissão). Fica salva só neste "
+                + "Quest.", 15, Color.LTGRAY));
         twitchSection.addView(label("Nome do seu canal na Twitch:", 16,
                 Color.WHITE));
         etChannel = new EditText(this);
@@ -442,10 +469,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         etTwitchKey.setText(prefs.getString("twitch_key", ""));
         fieldStyle(etTwitchKey);
         twitchSection.addView(etTwitchKey, matchWrap());
-        twitchSection.addView(label("O título da live na Twitch você muda "
-                + "no painel da Twitch. O chat conecta sozinho quando a "
-                + "live começa, usando o nome do canal acima.", 15,
-                Color.LTGRAY));
+        twitchSection.addView(label("Com o login, o título da live vai "
+                + "do campo Nome da live e o chat conecta sozinho. "
+                + "Com a chave manual, o título muda no painel da "
+                + "Twitch.", 15, Color.LTGRAY));
         accountCard.addView(twitchSection);
 
         LinearLayout tiktokSection = new LinearLayout(this);
@@ -1179,10 +1206,92 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                         24, hasFocus ? 6 : 3)));
     }
 
-    // Login direto da Twitch (etapa seguinte): por enquanto a
-    // chave colada continua sendo o caminho.
     private boolean twitchLoggedIn() {
-        return false;
+        return twitchAuth != null && twitchAuth.isLoggedIn();
+    }
+
+    private void refreshTwitchAccount() {
+        if (btTwitchLogin == null || tvTwitchStatus == null) return;
+        if (twitchLoggedIn()) {
+            btTwitchLogin.setText("Sair da conta da Twitch ("
+                    + twitchAuth.displayName() + ")");
+            tvTwitchStatus.setText("Conta da Twitch conectada: "
+                    + twitchAuth.displayName()
+                    + ". Na live, a chave entra automática.");
+        } else {
+            btTwitchLogin.setText("Entrar com a conta da Twitch");
+            tvTwitchStatus.setText(twitchAuth.hasClientId()
+                    ? "Sem conta conectada. Toque para entrar, ou cole "
+                    + "a chave manual abaixo."
+                    : "Para o login direto funcionar, falta a "
+                    + "configuração única do aplicativo da Twitch: "
+                    + "cole o Client ID no campo abaixo (veja o passo "
+                    + "a passo tocando em Entrar). A chave manual "
+                    + "abaixo continua funcionando sem isso.");
+        }
+    }
+
+    private void startTwitchLogin() {
+        savePrefs();
+        if (twitchLoggedIn()) {
+            twitchAuth.signOut();
+            refreshTwitchAccount();
+            Toast.makeText(this, "Conta da Twitch desconectada.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!twitchAuth.hasClientId()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Configuração única da Twitch")
+                    .setMessage("A Twitch exige registrar o aplicativo "
+                            + "uma vez (grátis, 2 minutos):\n\n"
+                            + "1. No celular ou computador, abra "
+                            + "dev.twitch.tv e entre com sua conta.\n"
+                            + "2. Toque em Your Console > Register "
+                            + "Your Application.\n"
+                            + "3. Nome: OBS Live VR. OAuth Redirect "
+                            + "URL: https://www.twitch.tv/activate. "
+                            + "Categoria: Broadcasting Suite.\n"
+                            + "4. Copie o Client ID que aparecer e "
+                            + "cole no campo ID do aplicativo da "
+                            + "Twitch aqui na página Conta.\n\n"
+                            + "É só o ID público — nunca cole segredo "
+                            + "(Client Secret) em lugar nenhum. Depois "
+                            + "disso, toque em Entrar de novo.")
+                    .setPositiveButton("Entendi", null)
+                    .show();
+            return;
+        }
+        tvTwitchStatus.setText("Pedindo o código de login à Twitch...");
+        twitchAuth.startLogin(
+                (userCode, verificationUrl) -> runOnUiThread(() -> {
+                    tvTwitchStatus.setText("Código da Twitch: "
+                            + userCode + " — digite em "
+                            + "twitch.tv/activate");
+                    new AlertDialog.Builder(this)
+                            .setTitle("Entrar na Twitch")
+                            .setMessage("Código: " + userCode
+                                    + "\n\nAbra twitch.tv/activate no "
+                                    + "navegador do Quest ou no celular, "
+                                    + "entre na sua conta e digite esse "
+                                    + "código. O aplicativo percebe "
+                                    + "sozinho quando você autorizar.")
+                            .setPositiveButton("Abrir twitch.tv/activate",
+                                    (d, w) -> openUrl(verificationUrl))
+                            .setNegativeButton("Cancelar login",
+                                    (d, w) -> twitchAuth.cancelLogin())
+                            .show();
+                }),
+                (ok, message) -> runOnUiThread(() -> {
+                    tvTwitchStatus.setText(message);
+                    Toast.makeText(this, message, Toast.LENGTH_LONG)
+                            .show();
+                    if (ok && etChannel.getText().toString().trim()
+                            .isEmpty()) {
+                        etChannel.setText(twitchAuth.loginName());
+                    }
+                    refreshTwitchAccount();
+                }));
     }
 
     private boolean useYouTubeAccount() {
@@ -1218,6 +1327,15 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                             (d, w) -> startYouTubeLogin())
                     .setNegativeButton("Agora não", null)
                     .show();
+        }
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Abra no navegador: " + url,
+                    Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1676,6 +1794,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .putString("twitch_key",
                         etTwitchKey.getText().toString().trim())
                 .putString("twitch_channel", etChannel.getText().toString().trim())
+                .putString("twitch_client_id",
+                        etTwitchClientId == null ? ""
+                                : etTwitchClientId.getText().toString()
+                                .trim())
                 .putString("live_title", etTitle.getText().toString().trim())
                 .putString("live_description",
                         etDescription.getText().toString().trim())
@@ -1756,7 +1878,41 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             return;
         }
         if (requestCode == REQ_CAPTURE_LIVE && cbTwitch.isChecked()
+                && twitchLoggedIn() && pendingTwitchKey == null
+                && etTwitchKey.getText().toString().trim().isEmpty()) {
+            // Login direto: busca a chave automatica e o titulo,
+            // depois volta para ca ja com a chave na mao.
+            tvStatus.setText("Pegando sua chave da Twitch "
+                    + "automaticamente...");
+            String title = etTitle.getText().toString().trim();
+            new Thread(() -> {
+                String key = twitchAuth.streamKeyBlocking();
+                if (!key.isEmpty()) {
+                    twitchAuth.updateTitleBlocking(title.isEmpty()
+                            ? "Live no Meta Quest - OBS Live VR" : title);
+                }
+                runOnUiThread(() -> {
+                    if (key.isEmpty()) {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Não consegui pegar a chave "
+                                        + "da Twitch")
+                                .setMessage("Confira a internet e se "
+                                        + "a conta continua conectada "
+                                        + "na página Conta. Você ainda "
+                                        + "pode colar a chave manual.")
+                                .setPositiveButton("Entendi", null)
+                                .show();
+                        return;
+                    }
+                    pendingTwitchKey = key;
+                    requestCapture(REQ_CAPTURE_LIVE);
+                });
+            }, "twitch-key").start();
+            return;
+        }
+        if (requestCode == REQ_CAPTURE_LIVE && cbTwitch.isChecked()
                 && etTwitchKey.getText().toString().trim().isEmpty()
+                && pendingTwitchKey == null
                 && !twitchLoggedIn()) {
             Toast.makeText(this, "Entre com sua conta da Twitch ou cole "
                     + "a chave de transmissão dela na página Conta "
@@ -1854,10 +2010,15 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 names.add("YouTube");
             }
             if (cbTwitch.isChecked()) {
-                urls.add("rtmp://live.twitch.tv/app/"
-                        + etTwitchKey.getText().toString().trim());
+                String twitchKey = pendingTwitchKey != null
+                        ? pendingTwitchKey
+                        : etTwitchKey.getText().toString().trim();
+                pendingTwitchKey = null;
+                urls.add("rtmp://live.twitch.tv/app/" + twitchKey);
                 names.add("Twitch");
-                String channel = etChannel.getText().toString().trim();
+                String channel = twitchLoggedIn()
+                        ? twitchAuth.loginName()
+                        : etChannel.getText().toString().trim();
                 if (!channel.isEmpty()) {
                     ChatReader.get().startTwitch(channel);
                     presence.add(new String[]{channel, title, "twitch",
@@ -2395,6 +2556,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     ? "▶  INICIAR LIVE"
                     : "▶  INICIAR LIVE: " + where);
         }
+        refreshTwitchAccount();
         prefs.edit()
                 .putBoolean("youtube", youtube)
                 .putBoolean("plat_youtube", youtube)
