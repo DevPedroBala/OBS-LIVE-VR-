@@ -52,27 +52,37 @@ public final class LivePresence {
     private static final long HEARTBEAT_MS = 30000;
 
     private static final Handler handler = new Handler(Looper.getMainLooper());
-    private static String id;
-    private static String channel;
-    private static String title;
-    private static String platform;
-    private static String url;
-    private static long startedAt;
+
+    // Uma live pode anunciar em mais de um lugar ao mesmo tempo
+    // (YouTube + Twitch): um anuncio por plataforma.
+    private static final class Entry {
+        String id;
+        String channel;
+        String title;
+        String platform;
+        String url;
+        long startedAt;
+    }
+
+    private static final java.util.List<Entry> entries =
+            new java.util.ArrayList<>();
     private static boolean visible;
     private static boolean sawStreaming;
 
     private static final Runnable heartbeat = new Runnable() {
         @Override
         public void run() {
-            if (id == null) return;
+            if (entries.isEmpty()) return;
             if (LiveService.streaming) sawStreaming = true;
-            // A live caiu/encerrou por fora do botão Encerrar:
-            // tira da lista em vez de anunciar live morta.
             if (sawStreaming && !LiveService.streaming) {
                 end();
                 return;
             }
-            if (visible) post("/live/heartbeat", payload());
+            if (visible) {
+                for (Entry entry : entries) {
+                    post("/live/heartbeat", payload(entry));
+                }
+            }
             handler.postDelayed(this, HEARTBEAT_MS);
         }
     };
@@ -80,40 +90,58 @@ public final class LivePresence {
     private LivePresence() {
     }
 
-    // Começa o anúncio de uma live pública que está iniciando.
     public static synchronized void begin(String channelName, String liveTitle,
                                           String livePlatform, String liveUrl,
                                           boolean showInList) {
-        end();
-        id = UUID.randomUUID().toString();
-        channel = channelName == null ? "" : channelName.trim();
-        title = liveTitle == null ? "" : liveTitle.trim();
-        platform = livePlatform;
-        url = liveUrl;
-        startedAt = System.currentTimeMillis();
-        visible = showInList;
-        sawStreaming = false;
-        if (visible) post("/live/register", payload());
-        handler.removeCallbacks(heartbeat);
-        handler.postDelayed(heartbeat, HEARTBEAT_MS);
+        java.util.List<String[]> one = new java.util.ArrayList<>();
+        one.add(new String[]{channelName, liveTitle, livePlatform, liveUrl});
+        beginMultiple(one, showInList);
     }
 
-    // Opção "mostrar na lista" ligada/desligada durante a live.
-    public static synchronized void setVisible(boolean showInList) {
+    // Anuncia varias plataformas da mesma live de uma vez.
+    // Cada item: {canal, titulo, plataforma, link publico}.
+    public static synchronized void beginMultiple(
+            java.util.List<String[]> lives, boolean showInList) {
+        end();
         visible = showInList;
-        if (id == null) return;
-        if (visible) {
-            post("/live/register", payload());
-        } else {
-            post("/live/remove", removePayload());
+        sawStreaming = false;
+        for (String[] live : lives) {
+            if (live == null || live.length < 4) continue;
+            Entry entry = new Entry();
+            entry.id = UUID.randomUUID().toString();
+            entry.channel = live[0] == null ? "" : live[0].trim();
+            entry.title = live[1] == null ? "" : live[1].trim();
+            entry.platform = live[2];
+            entry.url = live[3];
+            entry.startedAt = System.currentTimeMillis();
+            entries.add(entry);
+            if (visible) post("/live/register", payload(entry));
+        }
+        handler.removeCallbacks(heartbeat);
+        if (!entries.isEmpty()) {
+            handler.postDelayed(heartbeat, HEARTBEAT_MS);
         }
     }
 
-    // Encerra o anúncio (botão Encerrar live ou live que caiu).
+    public static synchronized void setVisible(boolean showInList) {
+        visible = showInList;
+        for (Entry entry : entries) {
+            if (visible) {
+                post("/live/register", payload(entry));
+            } else {
+                post("/live/remove", removePayload(entry));
+            }
+        }
+    }
+
     public static synchronized void end() {
         handler.removeCallbacks(heartbeat);
-        if (id != null && visible) post("/live/remove", removePayload());
-        id = null;
+        if (visible) {
+            for (Entry entry : entries) {
+                post("/live/remove", removePayload(entry));
+            }
+        }
+        entries.clear();
         visible = false;
         sawStreaming = false;
     }
@@ -165,24 +193,24 @@ public final class LivePresence {
         }).start();
     }
 
-    private static JSONObject payload() {
+    private static JSONObject payload(Entry entry) {
         JSONObject body = new JSONObject();
         try {
-            body.put("id", id);
-            body.put("channel", channel);
-            body.put("title", title);
-            body.put("platform", platform);
-            body.put("url", url);
-            body.put("startedAt", startedAt);
+            body.put("id", entry.id);
+            body.put("channel", entry.channel);
+            body.put("title", entry.title);
+            body.put("platform", entry.platform);
+            body.put("url", entry.url);
+            body.put("startedAt", entry.startedAt);
         } catch (Exception ignored) {
         }
         return body;
     }
 
-    private static JSONObject removePayload() {
+    private static JSONObject removePayload(Entry entry) {
         JSONObject body = new JSONObject();
         try {
-            body.put("id", id);
+            body.put("id", entry.id);
         } catch (Exception ignored) {
         }
         return body;

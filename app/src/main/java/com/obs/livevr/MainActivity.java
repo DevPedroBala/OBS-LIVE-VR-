@@ -114,8 +114,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     // permissão de captura para começar o envio.
     private String pendingAccountUrl;
     private boolean creatingBroadcast;
-    private RadioButton rbYoutube;
-    private RadioButton rbTwitch;
+    private CheckBox cbYoutube;
+    private CheckBox cbTwitch;
+    private CheckBox cbTiktok;
+    private TextView tvPlatformHint;
     private RadioButton rbAudioMix;
     private RadioButton rbAudioMic;
     private RadioButton rbAudioGame;
@@ -130,8 +132,12 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private EditText etKey;
     private EditText etChannel;
     private EditText etTwitchKey;
+    private EditText etTiktokServer;
+    private EditText etTiktokKey;
+    private EditText etTiktokUser;
     private android.view.View ytAccountSection;
     private android.view.View twitchAccountSection;
+    private android.view.View tiktokAccountSection;
     private android.view.View cardAccount;
     private android.view.View cardManual;
     private TextView tvAccountTitle;
@@ -334,32 +340,30 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         pageConta.addView(groupHeader("CONTA E REGISTRO"));
         LinearLayout platformCard = card();
         cardPlatform = platformCard;
-        platformCard.addView(section("Plataforma"));
-        RadioGroup platform = new RadioGroup(this);
+        platformCard.addView(section("Onde fazer live"));
+        platformCard.addView(label("Marque um ou mais lugares: pode "
+                + "fazer live em todos ao mesmo tempo, com um "
+                + "codificador só.", 15, Color.LTGRAY));
+        LinearLayout platform = new LinearLayout(this);
         platform.setOrientation(LinearLayout.HORIZONTAL);
-        rbYoutube = radio("▶  YouTube");
-        rbTwitch = radio("◉  Twitch");
-        RadioButton rbTiktok = radio("♪  TikTok (em breve)");
-        rbTiktok.setEnabled(false);
-        rbTiktok.setTextColor(Color.GRAY);
-        for (RadioButton rb : new RadioButton[]{rbYoutube, rbTwitch, rbTiktok}) {
-            rb.setLayoutParams(new LinearLayout.LayoutParams(0,
+        cbYoutube = platformCheck("▶  YouTube");
+        cbTwitch = platformCheck("◉  Twitch");
+        cbTiktok = platformCheck("♪  TikTok");
+        for (CheckBox cb : new CheckBox[]{cbYoutube, cbTwitch, cbTiktok}) {
+            cb.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            platform.addView(rb);
+            platform.addView(cb);
         }
-        boolean youtube = prefs.getBoolean("youtube", true);
-        rbYoutube.setChecked(youtube);
-        rbTwitch.setChecked(!youtube);
-        platform.setOnCheckedChangeListener((g, id) -> refreshPlatform());
-        rbYoutube.setOnClickListener(v -> {
-            rbYoutube.setChecked(true);
-            refreshPlatform();
-        });
-        rbTwitch.setOnClickListener(v -> {
-            rbTwitch.setChecked(true);
-            refreshPlatform();
-        });
+        boolean oldYoutube = prefs.getBoolean("youtube", true);
+        cbYoutube.setChecked(prefs.getBoolean("plat_youtube", oldYoutube));
+        cbTwitch.setChecked(prefs.getBoolean("plat_twitch", !oldYoutube));
+        cbTiktok.setChecked(prefs.getBoolean("plat_tiktok", false));
+        for (CheckBox cb : new CheckBox[]{cbYoutube, cbTwitch, cbTiktok}) {
+            cb.setOnCheckedChangeListener((v, checked) -> refreshPlatform());
+        }
         platformCard.addView(platform);
+        tvPlatformHint = label("", 14, Color.rgb(255, 214, 90));
+        platformCard.addView(tvPlatformHint);
         pageConta.addView(platformCard);
 
         LinearLayout accountCard = card();
@@ -443,6 +447,51 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 + "live começa, usando o nome do canal acima.", 15,
                 Color.LTGRAY));
         accountCard.addView(twitchSection);
+
+        LinearLayout tiktokSection = new LinearLayout(this);
+        tiktokSection.setOrientation(LinearLayout.VERTICAL);
+        tiktokAccountSection = tiktokSection;
+        tiktokSection.addView(label("No TikTok a live de aplicativo "
+                + "externo entra com servidor + chave, e a conta "
+                + "precisa da aprovação do TikTok para transmitir por "
+                + "outro programa. Atenção: a chave do TikTok muda a "
+                + "cada live — pegue uma nova no LIVE Center do TikTok "
+                + "antes de começar e cole aqui. Fica salva só neste "
+                + "Quest. Live só no TikTok sai em pé (9:16), no "
+                + "formato do celular.", 15, Color.LTGRAY));
+        tiktokSection.addView(label("Servidor do TikTok (RTMP):", 16,
+                Color.WHITE));
+        etTiktokServer = new EditText(this);
+        etTiktokServer.setHint("Ex.: rtmp://... (endereço do LIVE Center)");
+        etTiktokServer.setTextColor(Color.WHITE);
+        etTiktokServer.setHintTextColor(Color.GRAY);
+        etTiktokServer.setTextSize(18);
+        etTiktokServer.setText(prefs.getString("tiktok_server", ""));
+        fieldStyle(etTiktokServer);
+        tiktokSection.addView(etTiktokServer, matchWrap());
+        tiktokSection.addView(label("Chave de transmissão do TikTok:",
+                16, Color.WHITE));
+        etTiktokKey = new EditText(this);
+        etTiktokKey.setHint("Chave nova desta live (fica só neste aparelho)");
+        etTiktokKey.setTextColor(Color.WHITE);
+        etTiktokKey.setHintTextColor(Color.GRAY);
+        etTiktokKey.setTextSize(18);
+        etTiktokKey.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etTiktokKey.setText(prefs.getString("tiktok_key", ""));
+        fieldStyle(etTiktokKey);
+        tiktokSection.addView(etTiktokKey, matchWrap());
+        tiktokSection.addView(label("Seu usuário no TikTok (opcional):",
+                16, Color.WHITE));
+        etTiktokUser = new EditText(this);
+        etTiktokUser.setHint("Ex.: pedrobalavr (sem o @)");
+        etTiktokUser.setTextColor(Color.WHITE);
+        etTiktokUser.setHintTextColor(Color.GRAY);
+        etTiktokUser.setTextSize(18);
+        etTiktokUser.setText(prefs.getString("tiktok_user", ""));
+        fieldStyle(etTiktokUser);
+        tiktokSection.addView(etTiktokUser, matchWrap());
+        accountCard.addView(tiktokSection);
         pageConta.addView(accountCard);
 
         LinearLayout shareCard = card();
@@ -1130,8 +1179,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                         24, hasFocus ? 6 : 3)));
     }
 
+    // Login direto da Twitch (etapa seguinte): por enquanto a
+    // chave colada continua sendo o caminho.
+    private boolean twitchLoggedIn() {
+        return false;
+    }
+
     private boolean useYouTubeAccount() {
-        return rbYoutube.isChecked() && ytAuth.isLoggedIn();
+        return cbYoutube.isChecked() && ytAuth.isLoggedIn();
     }
 
     private String privacy() {
@@ -1607,7 +1662,16 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
     private void savePrefs() {
         prefs.edit()
-                .putBoolean("youtube", rbYoutube.isChecked())
+                .putBoolean("youtube", cbYoutube.isChecked())
+                .putBoolean("plat_youtube", cbYoutube.isChecked())
+                .putBoolean("plat_twitch", cbTwitch.isChecked())
+                .putBoolean("plat_tiktok", cbTiktok.isChecked())
+                .putString("tiktok_server",
+                        etTiktokServer.getText().toString().trim())
+                .putString("tiktok_key",
+                        etTiktokKey.getText().toString().trim())
+                .putString("tiktok_user",
+                        etTiktokUser.getText().toString().trim())
                 .putString("stream_key", etKey.getText().toString().trim())
                 .putString("twitch_key",
                         etTwitchKey.getText().toString().trim())
@@ -1683,15 +1747,33 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     });
             return;
         }
-        if (requestCode == REQ_CAPTURE_LIVE && !rbYoutube.isChecked()
-                && etTwitchKey.getText().toString().trim().isEmpty()) {
-            Toast.makeText(this, "Cole a chave de transmissão da Twitch "
-                    + "no cartão Sua conta da Twitch primeiro.",
+        if (requestCode == REQ_CAPTURE_LIVE && !cbYoutube.isChecked()
+                && !cbTwitch.isChecked() && !cbTiktok.isChecked()) {
+            Toast.makeText(this, "Marque pelo menos um lugar para a "
+                    + "live: YouTube, Twitch ou TikTok.",
                     Toast.LENGTH_LONG).show();
             showPage(1);
             return;
         }
-        if (requestCode == REQ_CAPTURE_LIVE && rbYoutube.isChecked()
+        if (requestCode == REQ_CAPTURE_LIVE && cbTwitch.isChecked()
+                && etTwitchKey.getText().toString().trim().isEmpty()
+                && !twitchLoggedIn()) {
+            Toast.makeText(this, "Entre com sua conta da Twitch ou cole "
+                    + "a chave de transmissão dela na página Conta "
+                    + "primeiro.", Toast.LENGTH_LONG).show();
+            showPage(1);
+            return;
+        }
+        if (requestCode == REQ_CAPTURE_LIVE && cbTiktok.isChecked()
+                && (etTiktokServer.getText().toString().trim().isEmpty()
+                || etTiktokKey.getText().toString().trim().isEmpty())) {
+            Toast.makeText(this, "Cole o servidor e a chave nova do "
+                    + "TikTok na página Conta primeiro (a chave muda "
+                    + "a cada live).", Toast.LENGTH_LONG).show();
+            showPage(1);
+            return;
+        }
+        if (requestCode == REQ_CAPTURE_LIVE && cbYoutube.isChecked()
                 && !useYouTubeAccount()
                 && etKey.getText().toString().trim().isEmpty()) {
             Toast.makeText(this, "Entre com a conta do YouTube ou cole sua "
@@ -1745,47 +1827,67 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         svc.putExtra("live_fps", liveFps());
         boolean accountLive = false;
         if (requestCode == REQ_CAPTURE_LIVE) {
-            String url;
-            if (pendingAccountUrl != null) {
-                // Live criada pela conta: endereço e chave automáticos.
-                url = pendingAccountUrl;
-                pendingAccountUrl = null;
-                accountLive = true;
-                applyChatMode();
-                applyVoiceGender();
-                connectYouTubeChat();
-            } else if (rbYoutube.isChecked()) {
-                String key = etKey.getText().toString().trim();
-                url = "rtmp://a.rtmp.youtube.com/live2/" + key;
-            } else {
-                String key = etTwitchKey.getText().toString().trim();
-                url = "rtmp://live.twitch.tv/app/" + key;
-                if (!etChannel.getText().toString().trim().isEmpty()) {
-                    connectChat();
+            java.util.List<String> urls = new java.util.ArrayList<>();
+            java.util.List<String> names = new java.util.ArrayList<>();
+            java.util.List<String[]> presence = new java.util.ArrayList<>();
+            String title = etTitle.getText().toString().trim();
+            boolean showInList = prefs.getBoolean("show_in_live_list", true);
+            applyChatMode();
+            applyVoiceGender();
+            ChatReader.get().resetMessageCount();
+            ChatReader.get().clearHistory();
+            chatLog.setLength(0);
+            if (cbYoutube.isChecked()) {
+                if (pendingAccountUrl != null) {
+                    urls.add(pendingAccountUrl);
+                    pendingAccountUrl = null;
+                    accountLive = true;
+                    connectYouTubeChat();
+                    if ("public".equals(privacy())) {
+                        presence.add(new String[]{ytAuth.channelName(),
+                                title, "youtube", ytLive.liveUrl()});
+                    }
+                } else {
+                    urls.add("rtmp://a.rtmp.youtube.com/live2/"
+                            + etKey.getText().toString().trim());
+                }
+                names.add("YouTube");
+            }
+            if (cbTwitch.isChecked()) {
+                urls.add("rtmp://live.twitch.tv/app/"
+                        + etTwitchKey.getText().toString().trim());
+                names.add("Twitch");
+                String channel = etChannel.getText().toString().trim();
+                if (!channel.isEmpty()) {
+                    ChatReader.get().startTwitch(channel);
+                    presence.add(new String[]{channel, title, "twitch",
+                            "https://www.twitch.tv/"
+                                    + channel.toLowerCase(Locale.ROOT)});
                 }
             }
-            svc.putExtra("url", url);
-        }
-        startForegroundService(svc);
-        if (requestCode == REQ_CAPTURE_LIVE) {
-            // Anuncia na lista "Ao vivo agora" só live pública com
-            // link conhecido: YouTube pela conta (privacidade
-            // pública) ou Twitch pelo nome do canal. Chave manual do
-            // YouTube não tem link/canal aqui, então não anuncia.
-            boolean showInList = prefs.getBoolean("show_in_live_list", true);
-            String title = etTitle.getText().toString().trim();
-            if (accountLive && "public".equals(privacy())) {
-                LivePresence.begin(ytAuth.channelName(), title, "youtube",
-                        ytLive.liveUrl(), showInList);
-            } else if (!rbYoutube.isChecked()
-                    && !etChannel.getText().toString().trim().isEmpty()) {
-                String channel = etChannel.getText().toString().trim();
-                LivePresence.begin(channel, title, "twitch",
-                        "https://www.twitch.tv/"
-                                + channel.toLowerCase(Locale.ROOT),
-                        showInList);
+            if (cbTiktok.isChecked()) {
+                String server = etTiktokServer.getText().toString().trim();
+                String key = etTiktokKey.getText().toString().trim();
+                if (!server.endsWith("/") && !key.startsWith("/")) {
+                    server += "/";
+                }
+                urls.add(server + key);
+                names.add("TikTok");
+                // Presenca do TikTok ainda nao entra na lista: o
+                // servidor da lista so aceita YouTube/Twitch por
+                // enquanto.
+            }
+            svc.putExtra("urls", urls.toArray(new String[0]));
+            svc.putExtra("names", names.toArray(new String[0]));
+            // Em pe (9:16) so quando a live e so no TikTok; junto
+            // com os outros, o codificador unico fica deitado.
+            svc.putExtra("vertical", cbTiktok.isChecked()
+                    && !cbYoutube.isChecked() && !cbTwitch.isChecked());
+            if (!presence.isEmpty()) {
+                LivePresence.beginMultiple(presence, showInList);
             }
         }
+        startForegroundService(svc);
         if (accountLive) {
             tvYouTubeStatus.setText("Live programada no YouTube, "
                     + "aguardando a imagem chegar...");
@@ -1797,7 +1899,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                             Toast.LENGTH_LONG).show();
                     // Live no ar de verdade: se o chat ainda não conectou
                     // (o liveChatId pode só aparecer agora), tenta de novo.
-                    if (!ChatReader.get().isRunning()) {
+                    if (!ChatReader.get().isYouTubeRunning()) {
                         connectYouTubeChat();
                     }
                 }
@@ -1827,12 +1929,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     @Override
-    public void onMessage(String user, String text) {
+    public void onMessage(String user, String text, String platform) {
         // O painel Ver chat recebe sempre (nos dois modos). O aviso
         // automático é exclusivo: texto OU voz, nunca os dois.
         boolean voice = "voz".equals(prefs.getString("chat_mode", "texto"));
         runOnUiThread(() -> {
-            chatLog.append(user).append(": ").append(text).append("\n");
+            chatLog.append("twitch".equals(platform) ? "[Twitch] "
+                    : "[YouTube] ").append(user).append(": ")
+                    .append(text).append("\n");
             if (chatLog.length() > 6000) {
                 chatLog.delete(0, chatLog.length() - 6000);
             }
@@ -1843,7 +1947,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         });
         if (voice) {
             // Modo voz: fala, sem notificação/aviso de texto.
-            VoiceReader.get(this).speakChat(user, text);
+            // Voz diz de onde veio: "fulano no YouTube falou...".
+            String where = "twitch".equals(platform) ? " na Twitch"
+                    : "youtube".equals(platform) ? " no YouTube" : "";
+            VoiceReader.get(this).speakChat(user + where, text);
         }
         // Modo texto: quem avisa e o ChatNoticeManager (notificacao
         // de sistema do Quest + banner no app), escutando o chat
@@ -2217,23 +2324,32 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     // que é só do YouTube (login, nome/descrição/capa, chave manual) e
     // mostra o que é da Twitch (canal + chave).
     private void refreshPlatform() {
-        if (rbYoutube == null || rbTwitch == null) return;
-        boolean youtube = rbYoutube.isChecked();
-        styleOption(rbYoutube, youtube, Color.rgb(150, 20, 35),
+        if (cbYoutube == null || cbTwitch == null || cbTiktok == null) {
+            return;
+        }
+        boolean youtube = cbYoutube.isChecked();
+        boolean twitch = cbTwitch.isChecked();
+        boolean tiktok = cbTiktok.isChecked();
+        styleCheck(cbYoutube, Color.rgb(150, 20, 35),
                 Color.rgb(255, 90, 110));
-        styleOption(rbTwitch, !youtube, Color.rgb(80, 40, 150),
+        styleCheck(cbTwitch, Color.rgb(80, 40, 150),
                 Color.rgb(190, 140, 255));
+        styleCheck(cbTiktok, Color.rgb(10, 90, 100),
+                Color.rgb(80, 225, 235));
         if (ytAccountSection != null) {
             ytAccountSection.setVisibility(youtube
                     ? android.view.View.VISIBLE : android.view.View.GONE);
         }
         if (twitchAccountSection != null) {
-            twitchAccountSection.setVisibility(youtube
-                    ? android.view.View.GONE : android.view.View.VISIBLE);
+            twitchAccountSection.setVisibility(twitch
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+        if (tiktokAccountSection != null) {
+            tiktokAccountSection.setVisibility(tiktok
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
         }
         if (tvAccountTitle != null) {
-            tvAccountTitle.setText(youtube
-                    ? "Sua conta do YouTube" : "Sua conta da Twitch");
+            tvAccountTitle.setText("Suas contas");
         }
         if (cardLive != null) {
             cardLive.setVisibility(youtube
@@ -2244,23 +2360,81 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     ? android.view.View.VISIBLE : android.view.View.GONE);
         }
         if (btChat != null) {
-            btChat.setVisibility(youtube
-                    ? android.view.View.GONE : android.view.View.VISIBLE);
+            btChat.setVisibility(twitch
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+        int count = (youtube ? 1 : 0) + (twitch ? 1 : 0)
+                + (tiktok ? 1 : 0);
+        if (tvPlatformHint != null) {
+            tvPlatformHint.setText(count == 0
+                    ? "Marque pelo menos um lugar para fazer live."
+                    : tiktok && count == 1
+                    ? "Live só no TikTok: imagem em pé (9:16)."
+                    : tiktok
+                    ? "Live em vários lugares ao mesmo tempo: a imagem "
+                    + "vai deitada (16:9) para todos, inclusive o "
+                    + "TikTok. A internet precisa aguentar o envio "
+                    + "para cada lugar."
+                    : count > 1
+                    ? "Live em vários lugares ao mesmo tempo: a "
+                    + "internet precisa aguentar o envio para cada um."
+                    : "");
         }
         if (btStart != null) {
-            btStart.setText(youtube
-                    ? "▶  INICIAR LIVE NO YOUTUBE"
-                    : "▶  INICIAR LIVE NA TWITCH");
+            StringBuilder where = new StringBuilder();
+            if (youtube) where.append("YOUTUBE");
+            if (twitch) {
+                if (where.length() > 0) where.append(" + ");
+                where.append("TWITCH");
+            }
+            if (tiktok) {
+                if (where.length() > 0) where.append(" + ");
+                where.append("TIKTOK");
+            }
+            btStart.setText(where.length() == 0
+                    ? "▶  INICIAR LIVE"
+                    : "▶  INICIAR LIVE: " + where);
         }
-        if (tvChat != null && chatLog.length() == 0
-                && !ChatReader.get().isRunning()) {
-            tvChat.setText(youtube
-                    ? "Chat do YouTube: conecta sozinho quando a live "
-                    + "começa (com a conta logada)."
-                    : "Chat da Twitch: conecta sozinho quando a live "
-                    + "começa, usando o nome do canal.");
-        }
-        prefs.edit().putBoolean("youtube", youtube).apply();
+        prefs.edit()
+                .putBoolean("youtube", youtube)
+                .putBoolean("plat_youtube", youtube)
+                .putBoolean("plat_twitch", twitch)
+                .putBoolean("plat_tiktok", tiktok)
+                .apply();
+    }
+
+    private CheckBox platformCheck(String text) {
+        CheckBox view = new CheckBox(this);
+        view.setText(text);
+        view.setTextColor(Color.WHITE);
+        view.setTextSize(18);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setPadding(26, 22, 26, 22);
+        view.setMinHeight(88);
+        view.setClickable(true);
+        view.setFocusable(true);
+        view.setButtonDrawable(null);
+        focusStyle(view, Color.rgb(10, 16, 28), Color.rgb(35, 80, 140));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(6, 6, 6, 6);
+        view.setLayoutParams(params);
+        return view;
+    }
+
+    private void styleCheck(CheckBox box, int selectedFill,
+                            int selectedStroke) {
+        boolean selected = box.isChecked();
+        String text = box.getText().toString();
+        if (text.startsWith("✓  ")) text = text.substring(3);
+        box.setText(selected ? "✓  " + text : text);
+        int fill = selected ? selectedFill : Color.rgb(10, 16, 28);
+        int stroke = selected ? selectedStroke : Color.rgb(35, 80, 140);
+        box.setBackground(rounded(fill, stroke, 24, selected ? 4 : 2));
+        box.setOnFocusChangeListener((v, hasFocus) -> v.setBackground(
+                rounded(fill, hasFocus ? Color.rgb(255, 214, 90) : stroke,
+                        24, hasFocus ? 6 : (selected ? 4 : 2))));
     }
 
     // Opção selecionada bem visível (fundo colorido + borda clara), para
