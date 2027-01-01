@@ -63,38 +63,33 @@ YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
 - Atualização automática igual ao TV2V: push na `main` gera Release com
   APK assinado com a chave fixa e o app avisa a atualização ao abrir.
 
-## Login do YouTube: passo único no Google Cloud (grátis)
-Para o login funcionar, o aplicativo precisa de uma credencial OAuth
-própria. Crie uma vez e cole dentro do app (botão "Entrar com minha conta
-do YouTube"); o ID e o segredo ficam salvos só no Quest — **não** coloque
-a credencial neste repositório público.
+## Login do YouTube e compartilhar com amigos
+Quem baixa o aplicativo **não configura nada**: toca em **Entrar com minha
+conta do YouTube**, digita no celular o código mostrado no Quest em
+<https://google.com/device> e aceita. O login passa pelo servidor do
+aplicativo (`auth-worker/`, Cloudflare Worker), que guarda o ID e o segredo
+do cliente OAuth do Google como secrets — o segredo não fica no APK nem
+neste repositório. O token fica guardado só no Quest de cada pessoa.
 
-1. Abra <https://console.cloud.google.com> e crie um projeto (ex.:
-   "OBS Live VR").
-2. Em **APIs e serviços > Biblioteca**, ative a **YouTube Data API v3**.
-3. Em **APIs e serviços > Tela de consentimento OAuth**: tipo **Externo**,
-   nome do app "OBS Live VR", seu e-mail nos campos pedidos. Deixe o
-   status **Em teste** e adicione o e-mail da conta do canal em
-   **Usuários de teste**. (Em teste, o login pode vencer em 7 dias; é só
-   entrar de novo. Publicar o app remove isso, mas pede verificação do
-   Google.)
-4. Em **APIs e serviços > Credenciais > Criar credenciais > ID do
-   cliente OAuth**, escolha o tipo **TVs e dispositivos de entrada
-   limitada** (TVs and Limited Input devices) e crie.
-5. Copie o **ID do cliente** e o **segredo do cliente** e cole no app
-   quando ele pedir.
-6. Toque em **Entrar com minha conta do YouTube**, abra
-   <https://google.com/device> no celular, digite o código mostrado no
-   Quest e aceite. A permissão pedida é
-   `https://www.googleapis.com/auth/youtube` (gerenciar a conta do
-   YouTube: criar a live e ler o chat).
+O botão **Compartilhar app** (e **Copiar link do app**) manda o link direto
+do APK mais novo para um amigo baixar e testar.
+
+Para qualquer pessoa conseguir entrar — sem ser adicionada como testadora —
+o dono do projeto precisa publicar o aplicativo no Google e passar pela
+verificação do Google (página inicial e privacidade em domínio próprio,
+justificativa do escopo e vídeo de demonstração). O passo a passo, os textos
+prontos e os prazos estão em
+[`docs/verificacao-google.md`](docs/verificacao-google.md). Enquanto isso,
+a chave manual do YouTube e a chave da Twitch funcionam para todo mundo.
+Reserva escondida: segurando o botão de login, dá para colar uma credencial
+própria do Google Cloud, salva só no aparelho.
 
 Obs.: o canal precisa estar liberado para transmissões ao vivo no
 YouTube (na primeira vez pode levar até 24 horas após ativar).
 
 ## Como usar
 1. Instale o APK da última Release no Quest.
-2. YouTube: entre com a conta (acima) **ou** cole a chave manual.
+2. YouTube: entre com a conta pelo código **ou** cole a chave manual.
    Twitch: cole a chave e o nome do canal para o chat.
 3. Escolha o nome, a descrição e a imagem de capa da live (ficam salvos para a próxima) e toque em **Iniciar live** e permita a captura de tela. Com a conta
    logada, a transmissão é criada automaticamente; o app acompanha o YouTube e só avisa AO VIVO quando ele confirma (se ficar programada, ele coloca no ar sozinho); ao encerrar no app, ela termina no YouTube também.

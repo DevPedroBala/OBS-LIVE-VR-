@@ -242,7 +242,21 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
         btLogin = button("Entrar com minha conta do YouTube");
         btLogin.setOnClickListener(v -> onLoginClicked());
+        // Reserva escondida: segurar o botão abre a credencial manual.
+        btLogin.setOnLongClickListener(v -> {
+            showCredentialDialog();
+            return true;
+        });
         ytSection.addView(btLogin);
+        ytSection.addView(label("Sem configurar nada: o aplicativo mostra "
+                + "um código, você digita esse código no celular em "
+                + "google.com/device e aceita. Ao entrar, o aplicativo "
+                + "acessa seu canal só para criar a live e mostrar o chat. "
+                + "O token fica guardado só neste Quest.", 15,
+                Color.LTGRAY));
+        Button btPrivacy = button("Política de privacidade");
+        btPrivacy.setOnClickListener(v -> openPrivacyPolicy());
+        ytSection.addView(btPrivacy);
         tvAccount = label("", 15, Color.rgb(140, 255, 170));
         tvAccount.setTextSize(17);
         ytSection.addView(tvAccount);
@@ -291,6 +305,27 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 Color.LTGRAY));
         accountCard.addView(twitchSection);
         root.addView(accountCard);
+
+        LinearLayout shareCard = card();
+        shareCard.addView(section("Compartilhar com amigos"));
+        shareCard.addView(label("Mande o aplicativo para um amigo testar: "
+                + "ele baixa pelo link, instala no Quest e entra com a "
+                + "conta do YouTube dele pelo código, sem configurar nada.",
+                15, Color.LTGRAY));
+        LinearLayout shareRow = new LinearLayout(this);
+        shareRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button btShareApp = button("Compartilhar app");
+        btShareApp.setOnClickListener(v -> shareApp());
+        btShareApp.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        shareRow.addView(btShareApp);
+        Button btCopyApp = button("Copiar link do app");
+        btCopyApp.setOnClickListener(v -> copyAppLink());
+        btCopyApp.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        shareRow.addView(btCopyApp);
+        shareCard.addView(shareRow);
+        root.addView(shareCard);
 
         TextView liveHeader = groupHeader("2 · SUA LIVE");
         root.addView(liveHeader);
@@ -716,32 +751,61 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     private void onLoginClicked() {
-        if (!ytAuth.hasCredential()) {
-            showCredentialDialog();
-            return;
-        }
+        // Login direto pelo servidor do aplicativo, sem configuração.
         startYouTubeLogin();
     }
 
-    // Sem credencial do Google ainda: explica o passo que falta e deixa
-    // colar o ID e o segredo aqui mesmo (ficam só neste aparelho).
+    private void openPrivacyPolicy() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse(GoogleConfig.PRIVACY_URL)));
+        } catch (Exception e) {
+            Toast.makeText(this, "Política de privacidade: "
+                    + GoogleConfig.PRIVACY_URL, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String appShareText() {
+        return "Baixa o OBS Live VR, aplicativo para fazer live do Meta "
+                + "Quest direto para o YouTube ou Twitch, sem computador:\n"
+                + GoogleConfig.DOWNLOAD_URL
+                + "\nInstala o APK no Quest, abre o aplicativo e toca em "
+                + "\"Entrar com minha conta do YouTube\": ele mostra um "
+                + "código para digitar no celular em google.com/device.";
+    }
+
+    private void shareApp() {
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_SUBJECT, "OBS Live VR");
+        intent.putExtra(Intent.EXTRA_TEXT, appShareText());
+        startActivity(Intent.createChooser(intent,
+                "Compartilhar o OBS Live VR"));
+    }
+
+    private void copyAppLink() {
+        ClipboardManager clipboard =
+                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText(
+                "OBS Live VR", appShareText()));
+        Toast.makeText(this, "Link do aplicativo copiado.",
+                Toast.LENGTH_LONG).show();
+    }
+
+    // Reserva escondida (segurar o botão de login): credencial própria
+    // colada aqui, salva só neste aparelho. Normalmente não é preciso.
     private void showCredentialDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(48, 24, 48, 0);
-        TextView text = label("Falta um passo único: criar a credencial "
-                + "grátis do aplicativo no Google Cloud e colar aqui.\n\n"
-                + "1. No celular ou PC, abra console.cloud.google.com e "
-                + "crie um projeto.\n"
-                + "2. Ative a \"YouTube Data API v3\".\n"
-                + "3. Configure a tela de consentimento OAuth (externa, "
-                + "em teste) e adicione seu e-mail como usuário de teste.\n"
-                + "4. Em Credenciais, crie um ID do cliente OAuth do tipo "
-                + "\"TVs e dispositivos de entrada limitada\".\n"
-                + "5. Cole o ID e o segredo aqui embaixo. Eles ficam salvos "
-                + "só neste Quest.\n\n"
-                + "Enquanto isso, a live continua funcionando com a chave "
-                + "manual.", 15, Color.WHITE);
+        TextView text = label("Isto é só uma reserva avançada. "
+                + "Normalmente você não precisa colar nada aqui: o login "
+                + "funciona direto pelo servidor do aplicativo.\n\n"
+                + "Se você criou sua própria credencial no Google Cloud "
+                + "(tipo \"TVs e dispositivos de entrada limitada\"), cole "
+                + "o ID e o segredo aqui embaixo. Eles ficam salvos só "
+                + "neste Quest e passam a ser usados no lugar do servidor.",
+                15, Color.WHITE);
         box.addView(text);
         EditText etClientId = new EditText(this);
         etClientId.setHint("ID do cliente (termina com .apps.googleusercontent.com)");
@@ -756,7 +820,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
         new AlertDialog.Builder(this)
-                .setTitle("Falta a credencial do Google")
+                .setTitle("Credencial manual (reserva)")
                 .setView(scroll)
                 .setPositiveButton("Salvar e entrar", (dialog, which) -> {
                     String id = etClientId.getText().toString().trim();
