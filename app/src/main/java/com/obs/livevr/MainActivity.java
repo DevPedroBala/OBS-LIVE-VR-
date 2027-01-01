@@ -12,6 +12,8 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.media.projection.MediaProjectionManager;
 import android.os.Bundle;
@@ -56,6 +58,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private TextView tvLiveLink;
     private TextView tvThumbnailWarning;
     private TextView tvYouTubeStatus;
+    private ScrollView mainScroll;
+    private android.view.View cardPlatform;
+    private android.view.View cardLive;
+    private android.view.View cardChat;
     private Button btCopyLink;
     private Button btShareLink;
     private String thumbnailUri = "";
@@ -100,36 +106,92 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         updater = new UpdateChecker(this);
         updater.register();
 
+        // Visual: degradê escuro, menu lateral e cartões arredondados,
+        // identidade própria do OBS Live VR.
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.HORIZONTAL);
+        GradientDrawable bg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(7, 42, 54), Color.rgb(13, 20, 38),
+                        Color.rgb(38, 16, 54)});
+        shell.setBackground(bg);
+
+        LinearLayout sidebar = new LinearLayout(this);
+        sidebar.setOrientation(LinearLayout.VERTICAL);
+        sidebar.setPadding(30, 44, 30, 44);
+        GradientDrawable sideBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.rgb(8, 64, 78), Color.rgb(10, 18, 34)});
+        sidebar.setBackground(sideBg);
+        TextView logo = label("OBS\nLIVE VR", 30, Color.WHITE);
+        logo.setTypeface(Typeface.DEFAULT_BOLD);
+        sidebar.addView(logo);
+        TextView badge = label("●  AO VIVO DO QUEST", 13,
+                Color.rgb(255, 90, 110));
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        sidebar.addView(badge);
+        sidebar.addView(label("Transmita a tela do Quest, sem PC.", 14,
+                Color.rgb(170, 205, 220)));
+        Button navHome = button("⌂   Início");
+        navHome.setOnClickListener(v -> scrollToCard(cardPlatform));
+        sidebar.addView(navHome);
+        Button navLive = button("▶   Fazer live");
+        stylePrimary(navLive);
+        navLive.setOnClickListener(v -> scrollToCard(cardLive));
+        sidebar.addView(navLive);
+        Button navSettings = button("⚙   Configurações");
+        navSettings.setOnClickListener(v -> scrollToCard(cardChat));
+        sidebar.addView(navSettings);
+        TextView sideHint = label("YouTube e Twitch direto do Quest. "
+                + "Chat por texto ou voz, replay igual console.", 14,
+                Color.rgb(150, 180, 200));
+        sidebar.addView(sideHint);
+        shell.addView(sidebar, new LinearLayout.LayoutParams(320,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 40, 48, 40);
-        root.setBackgroundColor(Color.rgb(18, 18, 24));
+        root.setPadding(40, 36, 40, 48);
 
-        TextView title = label("OBS Live VR", 30, Color.WHITE);
+        TextView title = label("Fazer live", 34, Color.WHITE);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
-        root.addView(label("Transmita a tela do Quest ao vivo, sem PC.", 16,
-                Color.LTGRAY));
+        root.addView(label("Escolha a plataforma, monte sua live e aperte "
+                + "o botão grande para entrar no ar.", 16,
+                Color.rgb(180, 205, 225)));
 
-        root.addView(section("Plataforma"));
+        LinearLayout platformCard = card();
+        cardPlatform = platformCard;
+        platformCard.addView(section("Plataforma"));
         RadioGroup platform = new RadioGroup(this);
         platform.setOrientation(LinearLayout.HORIZONTAL);
-        rbYoutube = radio("YouTube");
-        rbTwitch = radio("Twitch");
-        RadioButton rbTiktok = radio("TikTok (em breve)");
+        rbYoutube = radio("▶  YouTube");
+        rbTwitch = radio("◉  Twitch");
+        RadioButton rbTiktok = radio("♪  TikTok (em breve)");
         rbTiktok.setEnabled(false);
-        platform.addView(rbYoutube);
-        platform.addView(rbTwitch);
-        platform.addView(rbTiktok);
+        rbTiktok.setTextColor(Color.GRAY);
+        for (RadioButton rb : new RadioButton[]{rbYoutube, rbTwitch, rbTiktok}) {
+            rb.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            platform.addView(rb);
+        }
         boolean youtube = prefs.getBoolean("youtube", true);
         rbYoutube.setChecked(youtube);
         rbTwitch.setChecked(!youtube);
-        root.addView(platform);
+        platform.setOnCheckedChangeListener((g, id) -> refreshPlatformCards());
+        platformCard.addView(platform);
+        root.addView(platformCard);
+        refreshPlatformCards();
+
+        LinearLayout accountCard = card();
+        accountCard.addView(section("Sua conta"));
 
         btLogin = button("Entrar com minha conta do YouTube");
         btLogin.setOnClickListener(v -> onLoginClicked());
-        root.addView(btLogin);
+        accountCard.addView(btLogin);
         tvAccount = label("", 15, Color.rgb(140, 255, 170));
-        root.addView(tvAccount);
+        tvAccount.setTextSize(17);
+        accountCard.addView(tvAccount);
         btLogout = button("Sair da conta do YouTube");
         btLogout.setOnClickListener(v -> {
             ytAuth.logout();
@@ -137,10 +199,13 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             Toast.makeText(this, "Você saiu da conta do YouTube.",
                     Toast.LENGTH_LONG).show();
         });
-        root.addView(btLogout);
+        accountCard.addView(btLogout);
+        root.addView(accountCard);
 
-        root.addView(section("Sua live no YouTube"));
-        root.addView(label("Nome da live:", 16, Color.WHITE));
+        LinearLayout liveCard = card();
+        cardLive = liveCard;
+        liveCard.addView(section("Sua live no YouTube"));
+        liveCard.addView(label("Nome da live:", 16, Color.WHITE));
         etTitle = new EditText(this);
         etTitle.setHint("Nome da live (ex.: Jogando no Meta Quest)");
         etTitle.setTextColor(Color.WHITE);
@@ -148,8 +213,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         etTitle.setTextSize(18);
         etTitle.setText(prefs.getString("live_title",
                 "Live no Meta Quest - OBS Live VR"));
-        root.addView(etTitle, matchWrap());
-        root.addView(label("Descrição da live:", 16, Color.WHITE));
+        fieldStyle(etTitle);
+        liveCard.addView(etTitle, matchWrap());
+        liveCard.addView(label("Descrição da live:", 16, Color.WHITE));
         etDescription = new EditText(this);
         etDescription.setHint("Descrição da live (pode deixar em branco)");
         etDescription.setTextColor(Color.WHITE);
@@ -160,7 +226,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         etDescription.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         etDescription.setText(prefs.getString("live_description", ""));
-        root.addView(etDescription, matchWrap());
+        fieldStyle(etDescription);
+        liveCard.addView(etDescription, matchWrap());
         TextWatcher saveLiveText = new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
             @Override public void onTextChanged(CharSequence c, int a, int b, int d) {}
@@ -174,15 +241,15 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         };
         etTitle.addTextChangedListener(saveLiveText);
         etDescription.addTextChangedListener(saveLiveText);
-        root.addView(label("Imagem de capa da live:", 16, Color.WHITE));
+        liveCard.addView(label("Imagem de capa da live:", 16, Color.WHITE));
         ivThumbnail = new ImageView(this);
         ivThumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
         ivThumbnail.setBackgroundColor(Color.rgb(35, 35, 45));
         ivThumbnail.setVisibility(android.view.View.GONE);
-        root.addView(ivThumbnail, new LinearLayout.LayoutParams(
+        liveCard.addView(ivThumbnail, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 360));
         tvThumbnail = label("", 15, Color.LTGRAY);
-        root.addView(tvThumbnail);
+        liveCard.addView(tvThumbnail);
         LinearLayout thumbRow = new LinearLayout(this);
         thumbRow.setOrientation(LinearLayout.HORIZONTAL);
         Button btPickImage = button("Escolher imagem da capa");
@@ -199,10 +266,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         btRemoveImage.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         thumbRow.addView(btRemoveImage);
-        root.addView(thumbRow);
+        liveCard.addView(thumbRow);
         thumbnailUri = prefs.getString("live_thumbnail_uri", "");
         refreshThumbnailPreview();
-        root.addView(label("Quem pode assistir:", 16, Color.WHITE));
+        liveCard.addView(label("Quem pode assistir:", 16, Color.WHITE));
         RadioGroup privacy = new RadioGroup(this);
         privacy.setOrientation(LinearLayout.HORIZONTAL);
         rbPrivacyPublic = radio("Pública");
@@ -215,10 +282,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbPrivacyPublic.setChecked("public".equals(savedPrivacy));
         rbPrivacyUnlisted.setChecked("unlisted".equals(savedPrivacy));
         rbPrivacyPrivate.setChecked("private".equals(savedPrivacy));
-        root.addView(privacy);
+        liveCard.addView(privacy);
         tvLiveLink = label("", 16, Color.rgb(140, 210, 255));
         tvLiveLink.setTextIsSelectable(true);
-        root.addView(tvLiveLink);
+        liveCard.addView(tvLiveLink);
         LinearLayout linkRow = new LinearLayout(this);
         linkRow.setOrientation(LinearLayout.HORIZONTAL);
         btCopyLink = button("Copiar link da live");
@@ -231,14 +298,18 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         btShareLink.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         linkRow.addView(btShareLink);
-        root.addView(linkRow);
+        liveCard.addView(linkRow);
         tvThumbnailWarning = label("", 15, Color.rgb(255, 200, 90));
-        root.addView(tvThumbnailWarning);
+        liveCard.addView(tvThumbnailWarning);
         tvYouTubeStatus = label("", 17, Color.rgb(140, 255, 170));
-        root.addView(tvYouTubeStatus);
+        liveCard.addView(tvYouTubeStatus);
         refreshLiveLink();
         refreshAccount();
 
+        root.addView(liveCard);
+
+        LinearLayout manualCard = card();
+        manualCard.addView(section("Chave manual (alternativa)"));
         etKey = new EditText(this);
         etKey.setHint("Chave de transmissão (fica só neste aparelho)");
         etKey.setTextColor(Color.WHITE);
@@ -246,16 +317,20 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         etKey.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         etKey.setText(prefs.getString("stream_key", ""));
-        root.addView(etKey, matchWrap());
+        fieldStyle(etKey);
+        manualCard.addView(etKey, matchWrap());
 
         etChannel = new EditText(this);
         etChannel.setHint("Nome do seu canal na Twitch (para ler o chat)");
         etChannel.setTextColor(Color.WHITE);
         etChannel.setHintTextColor(Color.GRAY);
         etChannel.setText(prefs.getString("twitch_channel", ""));
-        root.addView(etChannel, matchWrap());
+        fieldStyle(etChannel);
+        manualCard.addView(etChannel, matchWrap());
+        root.addView(manualCard);
 
-        root.addView(section("Áudio da live"));
+        LinearLayout startCard = card();
+        startCard.addView(section("Áudio da live"));
         RadioGroup audio = new RadioGroup(this);
         audio.setOrientation(LinearLayout.HORIZONTAL);
         rbAudioMix = radio("Jogo + microfone");
@@ -268,11 +343,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbAudioMix.setChecked("mix".equals(audioMode));
         rbAudioMic.setChecked("microfone".equals(audioMode));
         rbAudioGame.setChecked("jogo".equals(audioMode));
-        root.addView(audio);
+        startCard.addView(audio);
 
-        Button btStart = button("▶  Iniciar live");
+        Button btStart = button("▶  INICIAR LIVE");
+        stylePrimary(btStart);
+        btStart.setTextSize(26);
+        btStart.setMinHeight(120);
         btStart.setOnClickListener(v -> requestCapture(REQ_CAPTURE_LIVE));
-        root.addView(btStart);
+        startCard.addView(btStart);
         Button btStop = button("■  Encerrar live");
         btStop.setOnClickListener(v -> {
             Intent svc = new Intent(this, LiveService.class);
@@ -283,36 +361,43 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             tvYouTubeStatus.setText("Live encerrada.");
             refreshLiveLink();
         });
-        root.addView(btStop);
+        startCard.addView(btStop);
 
-        tvStatus = label(LiveService.status, 17, Color.rgb(140, 255, 170));
-        root.addView(tvStatus);
+        tvStatus = label(LiveService.status, 21, Color.rgb(140, 255, 170));
+        startCard.addView(tvStatus);
 
-        root.addView(section("Replay (gravação em segundo plano)"));
-        root.addView(label("Igual ao PS5/Xbox: grava o tempo todo e você salva "
+        root.addView(startCard);
+
+        LinearLayout replayCard = card();
+        replayCard.addView(section("Replay (gravação em segundo plano)"));
+        replayCard.addView(label("Igual ao PS5/Xbox: grava o tempo todo e você salva "
                 + "os últimos segundos quando acontecer algo legal, mesmo sem live.",
                 14, Color.LTGRAY));
         Button btBuffer = button("Ativar replay");
         btBuffer.setOnClickListener(v -> requestCapture(REQ_CAPTURE_BUFFER));
-        root.addView(btBuffer);
+        replayCard.addView(btBuffer);
         LinearLayout saveRow = new LinearLayout(this);
         saveRow.setOrientation(LinearLayout.HORIZONTAL);
         saveRow.addView(saveButton("Salvar 30s", 30));
         saveRow.addView(saveButton("Salvar 1 min", 60));
         saveRow.addView(saveButton("Salvar 3 min", 180));
-        root.addView(saveRow);
+        replayCard.addView(saveRow);
         Button btBufferOff = button("Desativar replay");
         btBufferOff.setOnClickListener(v -> {
             Intent svc = new Intent(this, LiveService.class);
             svc.setAction("BUFFER_STOP");
             startService(svc);
         });
-        root.addView(btBufferOff);
+        replayCard.addView(btBufferOff);
         tvBuffer = label(LiveService.bufferStatus, 15, Color.rgb(160, 210, 255));
-        root.addView(tvBuffer);
+        replayCard.addView(tvBuffer);
 
-        root.addView(section("Chat da live"));
-        root.addView(label("Como você quer receber as mensagens do chat? "
+        root.addView(replayCard);
+
+        LinearLayout chatCard = card();
+        cardChat = chatCard;
+        chatCard.addView(section("Chat da live"));
+        chatCard.addView(label("Como você quer receber as mensagens do chat? "
                 + "Escolha só um: texto na tela ou voz lendo.", 15, Color.LTGRAY));
         RadioGroup chatMode = new RadioGroup(this);
         chatMode.setOrientation(LinearLayout.HORIZONTAL);
@@ -325,7 +410,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbChatVoice.setChecked(voiceMode);
         rbChatText.setChecked(!voiceMode);
         chatMode.setOnCheckedChangeListener((group, checkedId) -> applyChatMode());
-        root.addView(chatMode);
+        chatCard.addView(chatMode);
 
         voiceOptions = new LinearLayout(this);
         ((LinearLayout) voiceOptions).setOrientation(LinearLayout.VERTICAL);
@@ -347,19 +432,23 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             VoiceReader.get(this).testVoice();
         });
         voiceOptions.addView(btTestVoice);
-        root.addView(voiceOptions);
+        chatCard.addView(voiceOptions);
 
         Button btChat = button("Conectar no chat da Twitch");
         btChat.setOnClickListener(v -> connectChat());
-        root.addView(btChat);
+        chatCard.addView(btChat);
         tvChat = label("Chat: ainda não conectado. Na Twitch, toque no botão "
                 + "acima; no YouTube com a conta logada, o chat conecta "
                 + "sozinho quando a live começa.", 15, Color.LTGRAY);
-        root.addView(tvChat);
+        chatCard.addView(tvChat);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(root);
-        setContentView(scroll);
+        root.addView(chatCard);
+
+        mainScroll = new ScrollView(this);
+        mainScroll.addView(root);
+        shell.addView(mainScroll, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        setContentView(shell);
 
         ChatReader.get().addListener(this);
         applyChatMode();
@@ -879,24 +968,118 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     private TextView section(String text) {
-        TextView view = label(text, 19, Color.rgb(255, 200, 90));
-        view.setPadding(0, 34, 0, 6);
+        TextView view = label(text, 21, Color.rgb(120, 225, 255));
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setPadding(0, 6, 0, 14);
         return view;
+    }
+
+    private LinearLayout card() {
+        LinearLayout view = new LinearLayout(this);
+        view.setOrientation(LinearLayout.VERTICAL);
+        view.setPadding(36, 28, 36, 32);
+        view.setBackground(rounded(Color.argb(225, 24, 34, 52),
+                Color.rgb(46, 84, 112), 30, 2));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, 14, 0, 14);
+        view.setLayoutParams(params);
+        return view;
+    }
+
+    private GradientDrawable rounded(int fill, int stroke, float radius,
+                                     int strokeWidth) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(fill);
+        drawable.setCornerRadius(radius);
+        drawable.setStroke(strokeWidth, stroke);
+        return drawable;
+    }
+
+    // Foco bem visível para navegar com o controle do Quest.
+    private void focusStyle(android.view.View view, int fill, int stroke) {
+        view.setBackground(rounded(fill, stroke, 24, 2));
+        view.setOnFocusChangeListener((v, hasFocus) -> v.setBackground(
+                rounded(fill, hasFocus ? Color.rgb(255, 214, 90) : stroke,
+                        24, hasFocus ? 5 : 2)));
+    }
+
+    private void fieldStyle(EditText field) {
+        field.setPadding(28, 22, 28, 22);
+        focusStyle(field, Color.rgb(13, 22, 36), Color.rgb(52, 92, 122));
+    }
+
+    private void stylePrimary(Button button) {
+        GradientDrawable drawable = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.rgb(230, 30, 70), Color.rgb(255, 90, 40)});
+        drawable.setCornerRadius(28);
+        drawable.setStroke(2, Color.rgb(255, 150, 130));
+        button.setBackground(drawable);
+        button.setTextColor(Color.WHITE);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setOnFocusChangeListener((v, hasFocus) -> {
+            GradientDrawable d = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.rgb(230, 30, 70), Color.rgb(255, 90, 40)});
+            d.setCornerRadius(28);
+            d.setStroke(hasFocus ? 6 : 2,
+                    hasFocus ? Color.rgb(255, 214, 90)
+                            : Color.rgb(255, 150, 130));
+            v.setBackground(d);
+        });
+    }
+
+    private void refreshPlatformCards() {
+        if (rbYoutube == null || rbTwitch == null) return;
+        focusStyle(rbYoutube, rbYoutube.isChecked()
+                        ? Color.rgb(150, 20, 35) : Color.rgb(30, 42, 60),
+                rbYoutube.isChecked() ? Color.rgb(255, 90, 110)
+                        : Color.rgb(52, 92, 122));
+        focusStyle(rbTwitch, rbTwitch.isChecked()
+                        ? Color.rgb(80, 40, 150) : Color.rgb(30, 42, 60),
+                rbTwitch.isChecked() ? Color.rgb(190, 140, 255)
+                        : Color.rgb(52, 92, 122));
+    }
+
+    private void scrollToCard(android.view.View target) {
+        if (mainScroll == null || target == null) return;
+        mainScroll.post(() -> mainScroll.smoothScrollTo(0, target.getTop()));
     }
 
     private RadioButton radio(String text) {
         RadioButton view = new RadioButton(this);
         view.setText(text);
         view.setTextColor(Color.WHITE);
-        view.setTextSize(17);
+        view.setTextSize(18);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setPadding(26, 22, 26, 22);
+        view.setButtonDrawable(null);
+        focusStyle(view, Color.rgb(30, 42, 60), Color.rgb(52, 92, 122));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(6, 6, 6, 6);
+        view.setLayoutParams(params);
         return view;
     }
 
     private Button button(String text) {
         Button view = new Button(this);
         view.setText(text);
-        view.setTextSize(17);
+        view.setTextSize(18);
         view.setAllCaps(false);
+        view.setTextColor(Color.WHITE);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setPadding(28, 20, 28, 20);
+        view.setMinHeight(84);
+        focusStyle(view, Color.rgb(16, 92, 112), Color.rgb(70, 180, 205));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.setMargins(0, 8, 0, 8);
+        view.setLayoutParams(params);
         return view;
     }
 }

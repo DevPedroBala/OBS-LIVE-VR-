@@ -4,7 +4,7 @@ Aplicativo para Meta Quest para transmitir ao vivo a tela do Quest para
 YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
 
 ## O que já tem
-- Painel em português dentro do Quest: escolha YouTube ou Twitch.
+- Painel em português dentro do Quest, com menu lateral (Início, Fazer live, Configurações), cartões arredondados e tema escuro em degradê: escolha YouTube ou Twitch.
 - **Login com a conta do YouTube** pelo fluxo de código de dispositivo
   (igual às TVs): o app mostra um código, você autoriza em
   google.com/device pelo celular e pronto — a live é criada sozinha no
