@@ -1,6 +1,7 @@
 package com.obs.livevr;
 
 import android.content.Context;
+import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -255,18 +256,32 @@ public class VoiceReader {
 
     // Alternativa com o TTS do sistema, no mesmo formato: nome +
     // "falou", pausa de cerca de 1 segundo, mensagem em pedaços.
+    // Volume do TTS do sistema (alternativa): o parâmetro vai só
+    // até 1,0, então "bem alto" é o máximo que ele entrega. A voz
+    // principal (offline) tem ganho de verdade em OfflineVoice.
+    private Bundle ttsParams() {
+        String volume = context.getSharedPreferences("obs_live_vr",
+                Context.MODE_PRIVATE).getString("voice_volume", "alto");
+        float value = "baixo".equals(volume) ? 0.5f
+                : "normal".equals(volume) ? 0.8f : 1.0f;
+        Bundle params = new Bundle();
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, value);
+        return params;
+    }
+
     private void speakChatSystem(String user, String text) {
         if (!ready || tts == null) return;
         try {
             applyPitch();
+            Bundle params = ttsParams();
             String id = "obs-" + System.currentTimeMillis();
             tts.speak(OfflineVoice.cleanName(user) + " falou.",
-                    TextToSpeech.QUEUE_ADD, null, id + "-nome");
+                    TextToSpeech.QUEUE_ADD, params, id + "-nome");
             tts.playSilentUtterance(900, TextToSpeech.QUEUE_ADD,
                     id + "-pausa");
             int i = 0;
             for (String chunk : OfflineVoice.splitChunks(text)) {
-                tts.speak(chunk, TextToSpeech.QUEUE_ADD, null,
+                tts.speak(chunk, TextToSpeech.QUEUE_ADD, params,
                         id + "-" + (i++));
             }
         } catch (Exception ignored) {
@@ -330,7 +345,8 @@ public class VoiceReader {
         }
         try {
             applyPitch();
-            int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null,
+            int result = tts.speak(text, TextToSpeech.QUEUE_FLUSH,
+                    ttsParams(),
                     "obs-" + System.currentTimeMillis());
             if (callback != null) {
                 callback.onStatus(result == TextToSpeech.SUCCESS

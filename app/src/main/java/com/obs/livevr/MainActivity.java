@@ -22,6 +22,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -38,6 +39,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.Locale;
 
 // Tela inicial do OBS Live VR (painel 2D no Quest):
@@ -79,6 +84,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     // live pública da lista (Fazer live).
     private LinearLayout liveNowList;
     private TextView tvLiveNowEmpty;
+    // Cards com imagem da capa: cache simples em memória para a
+    // atualização de 30s não baixar nem piscar a imagem de novo.
+    private final Map<String, Bitmap> liveThumbCache = new HashMap<>();
+    private final Set<String> liveThumbLoading = new HashSet<>();
+    private String liveNowSignature = "";
     private CheckBox cbShowInList;
     private final Runnable liveNowRefresh = new Runnable() {
         @Override
@@ -110,6 +120,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private RadioButton rbAudioMic;
     private RadioButton rbAudioGame;
     private RadioButton rbAudioExperimental;
+    private RadioButton rbQuality720;
+    private RadioButton rbQuality1080;
+    private RadioButton rbVoiceVolLow;
+    private RadioButton rbVoiceVolNormal;
+    private RadioButton rbVoiceVolHigh;
     private EditText etKey;
     private EditText etChannel;
     private EditText etTwitchKey;
@@ -592,7 +607,28 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         pageConta.addView(manualCard);
 
         LinearLayout startCard = card();
-        startCard.addView(section("Áudio e entrar ao vivo"));
+        startCard.addView(section("Qualidade, áudio e entrar ao vivo"));
+        startCard.addView(label("Qualidade da imagem da live:", 16,
+                Color.WHITE));
+        RadioGroup quality = new RadioGroup(this);
+        quality.setOrientation(LinearLayout.HORIZONTAL);
+        rbQuality720 = radio("720p");
+        rbQuality1080 = radio("1080p");
+        quality.addView(rbQuality720);
+        quality.addView(rbQuality1080);
+        boolean fullHd = "1080".equals(prefs.getString("live_quality",
+                "720"));
+        rbQuality1080.setChecked(fullHd);
+        rbQuality720.setChecked(!fullHd);
+        quality.setOnCheckedChangeListener((group, checkedId) ->
+                prefs.edit().putString("live_quality", liveQuality())
+                        .apply());
+        startCard.addView(quality);
+        startCard.addView(label("1080p deixa a imagem mais nítida, mas "
+                + "pede internet de envio mais forte (cerca de 10 Mbps "
+                + "só para a live). Se a live travar ou engasgar, "
+                + "volte para 720p.", 14, Color.rgb(255, 214, 90)));
+        startCard.addView(label("Áudio da live:", 16, Color.WHITE));
         RadioGroup audio = new RadioGroup(this);
         audio.setOrientation(LinearLayout.HORIZONTAL);
         rbAudioMix = radio("Jogo + microfone");
@@ -741,6 +777,24 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbVoiceMale.setChecked(!female);
         voiceGender.setOnCheckedChangeListener((group, checkedId) -> applyVoiceGender());
         voiceOptions.addView(voiceGender);
+        voiceOptions.addView(label("Volume da voz do chat:", 15,
+                Color.LTGRAY));
+        RadioGroup voiceVolume = new RadioGroup(this);
+        voiceVolume.setOrientation(LinearLayout.HORIZONTAL);
+        rbVoiceVolLow = radio("Baixo");
+        rbVoiceVolNormal = radio("Normal");
+        rbVoiceVolHigh = radio("Bem alto");
+        voiceVolume.addView(rbVoiceVolLow);
+        voiceVolume.addView(rbVoiceVolNormal);
+        voiceVolume.addView(rbVoiceVolHigh);
+        String savedVolume = prefs.getString("voice_volume", "alto");
+        rbVoiceVolLow.setChecked("baixo".equals(savedVolume));
+        rbVoiceVolNormal.setChecked("normal".equals(savedVolume));
+        rbVoiceVolHigh.setChecked(!"baixo".equals(savedVolume)
+                && !"normal".equals(savedVolume));
+        voiceVolume.setOnCheckedChangeListener((group, checkedId) ->
+                applyVoiceVolume());
+        voiceOptions.addView(voiceVolume);
         voiceOptions.addView(label("Voz própria do aplicativo, offline "
                 + "(feminina e masculina em português). Na primeira vez "
                 + "baixa cerca de 132 MB e guarda no Quest; depois fala "
@@ -906,6 +960,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         styleOptionGroup(new RadioButton[]{rbChatText, rbChatVoice},
                 Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
         styleOptionGroup(new RadioButton[]{rbVoiceMale, rbVoiceFemale},
+                Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
+        styleOptionGroup(new RadioButton[]{rbQuality720, rbQuality1080},
+                Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
+        styleOptionGroup(new RadioButton[]{rbVoiceVolLow,
+                rbVoiceVolNormal, rbVoiceVolHigh},
                 Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
         refreshPlatform();
         applyChatMode();
@@ -1485,6 +1544,22 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         chatScroll.post(() -> chatScroll.fullScroll(ScrollView.FOCUS_DOWN));
     }
 
+    // Volume da voz do chat: padrão bem alto (pedido do Pedro),
+    // guardado no aparelho. A voz offline lê a preferência ao
+    // falar, então vale também para o botão de ouvir a voz.
+    private void applyVoiceVolume() {
+        String volume = rbVoiceVolLow != null && rbVoiceVolLow.isChecked()
+                ? "baixo"
+                : rbVoiceVolNormal != null && rbVoiceVolNormal.isChecked()
+                ? "normal" : "alto";
+        prefs.edit().putString("voice_volume", volume).apply();
+    }
+
+    private String liveQuality() {
+        return rbQuality1080 != null && rbQuality1080.isChecked()
+                ? "1080" : "720";
+    }
+
     private void applyVoiceGender() {
         String gender = rbVoiceMale != null && rbVoiceMale.isChecked()
                 ? "masculina" : "feminina";
@@ -1518,7 +1593,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .putString("live_thumbnail_uri", thumbnailUri)
                 .putString("live_privacy", privacy())
                 .putString("audio_mode", audioMode())
+                .putString("live_quality", liveQuality())
                 .apply();
+        applyVoiceVolume();
     }
 
     private String audioMode() {
@@ -1638,6 +1715,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         svc.putExtra("result_code", resultCode);
         svc.putExtra("result_data", data);
         svc.putExtra("audio_mode", audioMode());
+        svc.putExtra("live_quality", liveQuality());
         boolean accountLive = false;
         if (requestCode == REQ_CAPTURE_LIVE) {
             String url;
@@ -1815,36 +1893,180 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     // Atualiza a lista "Ao vivo agora" do Início sem travar a tela:
-    // busca em segundo plano e monta um botão por live.
+    // busca em segundo plano e monta um card com a imagem da capa
+    // por live (duas caixinhas por linha). Se nada mudou desde a
+    // última busca, não remonta: nada de piscar a cada 30 segundos.
     private void refreshLiveNow() {
         if (liveNowList == null) return;
         LivePresence.fetchList(lives -> {
             if (liveNowList == null) return;
+            StringBuilder sig = new StringBuilder();
+            for (LivePresence.LiveNow live : lives) {
+                sig.append(live.url).append('|').append(live.channel)
+                        .append('|').append(live.title).append('|')
+                        .append(live.platform).append(';');
+                // A prévia da Twitch muda com o tempo: renova a
+                // imagem a cada 5 minutos, sem piscar antes disso.
+                if ("twitch".equals(live.platform)) {
+                    sig.append(System.currentTimeMillis() / 300000L);
+                }
+            }
+            if (sig.toString().equals(liveNowSignature)
+                    && liveNowList.getChildCount() > 0) {
+                return;
+            }
+            liveNowSignature = sig.toString();
             liveNowList.removeAllViews();
             if (tvLiveNowEmpty != null) {
                 tvLiveNowEmpty.setVisibility(lives.isEmpty()
                         ? android.view.View.VISIBLE
                         : android.view.View.GONE);
             }
-            for (LivePresence.LiveNow live : lives) {
-                String platformName = "twitch".equals(live.platform)
-                        ? "Twitch" : "YouTube";
-                String text = "🔴  " + live.channel
-                        + (live.title.isEmpty() ? "" : " — " + live.title)
-                        + "  (" + platformName + ")";
-                Button item = button(text);
-                item.setOnClickListener(v -> {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW,
-                                Uri.parse(live.url)));
-                    } catch (Exception e) {
-                        Toast.makeText(this, "Não consegui abrir a live "
-                                + "neste aparelho.", Toast.LENGTH_LONG).show();
-                    }
-                });
-                liveNowList.addView(item);
+            LinearLayout row = null;
+            for (int i = 0; i < lives.size(); i++) {
+                if (i % 2 == 0) {
+                    row = new LinearLayout(this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    liveNowList.addView(row);
+                }
+                row.addView(liveNowCardView(lives.get(i)));
+            }
+            // Linha com uma live só: completa com espaço vazio para
+            // a caixinha manter o mesmo tamanho das outras.
+            if (row != null && lives.size() % 2 == 1) {
+                android.view.View spacer = new android.view.View(this);
+                spacer.setLayoutParams(new LinearLayout.LayoutParams(
+                        0, 1, 1f));
+                row.addView(spacer);
             }
         });
+    }
+
+    // Caixinha de uma live: imagem da capa em cima (16:9), canal e
+    // título embaixo. Tocar em qualquer parte abre a live.
+    private android.view.View liveNowCardView(LivePresence.LiveNow live) {
+        String platformName = "twitch".equals(live.platform)
+                ? "Twitch" : "YouTube";
+        LinearLayout cardView = new LinearLayout(this);
+        cardView.setOrientation(LinearLayout.VERTICAL);
+        cardView.setPadding(18, 18, 18, 18);
+        cardView.setClickable(true);
+        cardView.setFocusable(true);
+        focusStyle(cardView, Color.rgb(7, 16, 32),
+                Color.rgb(35, 100, 180));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        params.setMargins(8, 8, 8, 8);
+        cardView.setLayoutParams(params);
+        cardView.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse(live.url)));
+            } catch (Exception e) {
+                Toast.makeText(this, "Não consegui abrir a live "
+                        + "neste aparelho.", Toast.LENGTH_LONG).show();
+            }
+        });
+
+        ImageView cover = new ImageView(this);
+        cover.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 340));
+        cover.setBackground(rounded(Color.rgb(4, 10, 24),
+                Color.rgb(28, 92, 165), 20, 2));
+        // Enquanto a capa não chega (ou se ela falhar), mostra a
+        // logo do aplicativo sobre o fundo azul/preto.
+        Bitmap logo = logoBitmap();
+        if (logo != null) cover.setImageBitmap(logo);
+        cover.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cardView.addView(cover);
+        loadLiveCover(cover, liveCoverUrl(live));
+
+        TextView channel = label("🔴  " + live.channel, 21, Color.WHITE);
+        channel.setTypeface(Typeface.DEFAULT_BOLD);
+        channel.setMaxLines(1);
+        channel.setEllipsize(TextUtils.TruncateAt.END);
+        cardView.addView(channel);
+        if (!live.title.isEmpty()) {
+            TextView title = label(live.title, 17, Color.LTGRAY);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            cardView.addView(title);
+        }
+        cardView.addView(label(platformName + "  •  tocar para assistir",
+                15, Color.rgb(120, 200, 255)));
+        return cardView;
+    }
+
+    // Endereço público da imagem da capa, montado só a partir do
+    // link/canal já registrados: miniatura do vídeo no YouTube e
+    // prévia do canal na Twitch. Nada novo vai para o servidor.
+    private String liveCoverUrl(LivePresence.LiveNow live) {
+        if ("twitch".equals(live.platform)) {
+            String channel = live.channel.toLowerCase(Locale.US)
+                    .replaceAll("[^a-z0-9_]", "");
+            if (channel.isEmpty()) return "";
+            return "https://static-cdn.jtvnw.net/previews-ttv/"
+                    + "live_user_" + channel + "-640x360.jpg?t="
+                    + (System.currentTimeMillis() / 300000L);
+        }
+        String id = "";
+        try {
+            Uri uri = Uri.parse(live.url);
+            id = uri.getQueryParameter("v");
+            if (id == null || id.isEmpty()) {
+                String path = uri.getPath() == null ? "" : uri.getPath();
+                int slash = path.lastIndexOf('/');
+                if (slash >= 0 && slash + 1 < path.length()) {
+                    id = path.substring(slash + 1);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        if (id == null || !id.matches("[A-Za-z0-9_-]{6,}")) return "";
+        return "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+    }
+
+    // Baixa a capa em segundo plano (nunca trava a tela) e guarda
+    // em cache. Se falhar, fica a logo sobre o fundo azul/preto.
+    private void loadLiveCover(ImageView cover, String imageUrl) {
+        if (imageUrl == null || imageUrl.isEmpty()) return;
+        cover.setTag(imageUrl);
+        Bitmap cached = liveThumbCache.get(imageUrl);
+        if (cached != null) {
+            cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            cover.setImageBitmap(cached);
+            return;
+        }
+        if (!liveThumbLoading.add(imageUrl)) return;
+        new Thread(() -> {
+            Bitmap bitmap = null;
+            try {
+                java.net.HttpURLConnection conn =
+                        (java.net.HttpURLConnection) new java.net.URL(
+                                imageUrl).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("User-Agent", "OBS Live VR");
+                if (conn.getResponseCode() == 200) {
+                    try (java.io.InputStream in = conn.getInputStream()) {
+                        bitmap = BitmapFactory.decodeStream(in);
+                    }
+                }
+                conn.disconnect();
+            } catch (Exception ignored) {
+            }
+            final Bitmap result = bitmap;
+            handler.post(() -> {
+                liveThumbLoading.remove(imageUrl);
+                if (result == null) return;
+                if (liveThumbCache.size() > 40) liveThumbCache.clear();
+                liveThumbCache.put(imageUrl, result);
+                if (imageUrl.equals(cover.getTag())) {
+                    cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    cover.setImageBitmap(result);
+                }
+            });
+        }).start();
     }
 
     @Override

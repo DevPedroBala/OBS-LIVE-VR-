@@ -478,7 +478,7 @@ public class OfflineVoice {
         // Buffer pequeno: o som sai quase na hora, sem esperar juntar
         // a mensagem inteira.
         int buffer = Math.max(minBuffer, sampleRate / 2);
-        return new AudioTrack.Builder()
+        AudioTrack track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -491,12 +491,35 @@ public class OfflineVoice {
                 .setBufferSizeInBytes(buffer)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
+        // Volume da faixa no máximo; o ganho de verdade vai nas
+        // amostras (voiceGain), com limiter.
+        track.setVolume(1f);
+        return track;
+    }
+
+    // Ganho da voz do chat conforme a escolha na página Chat.
+    // Padrão bem alto (3x), como o Pedro pediu ("deixa altão"),
+    // com limiter suave para não distorcer nos picos.
+    private float voiceGain() {
+        String volume = context.getSharedPreferences("obs_live_vr",
+                Context.MODE_PRIVATE).getString("voice_volume", "alto");
+        if ("baixo".equals(volume)) return 1.2f;
+        if ("normal".equals(volume)) return 2.0f;
+        return 3.2f;
     }
 
     private long writeSamples(AudioTrack track, float[] samples, int gen) {
+        float gain = voiceGain();
         short[] pcm = new short[samples.length];
         for (int i = 0; i < samples.length; i++) {
-            float value = Math.max(-1f, Math.min(1f, samples[i]));
+            float value = samples[i] * gain;
+            float abs = Math.abs(value);
+            if (abs > 0.85f) {
+                // Limiter suave: acima de 0,85 comprime em vez de
+                // cortar seco, teto em 0,98 (alto sem distorcer).
+                value = Math.signum(value)
+                        * Math.min(0.98f, 0.85f + (abs - 0.85f) * 0.25f);
+            }
             pcm[i] = (short) (value * 32767f);
         }
         long writtenTotal = 0;
