@@ -1,15 +1,21 @@
 package com.obs.livevr;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.net.Socket;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-// Leitura do chat da Twitch sem login (IRC anônimo, só leitura).
-// O chat do YouTube entra depois, junto com o login da conta (OAuth),
-// porque a API de chat do YouTube exige credencial do canal.
+// Leitura de chat da live, só leitura:
+// - Twitch: IRC anônimo, sem login.
+// - YouTube: liveChatMessages.list com o token da conta logada.
+// As mensagens vão para os mesmos ouvintes, então o modo texto OU voz
+// escolhido nas configurações vale para as duas plataformas.
 public class ChatReader {
     public interface Listener {
         void onMessage(String user, String text);
@@ -88,6 +94,87 @@ public class ChatReader {
         }
     }
 
+    // Chat do YouTube da live criada pelo login da conta. Pergunta de
+    // tempos em tempos (respeitando o intervalo que o YouTube pede) e
+    // entrega só as mensagens novas.
+    public synchronized void startYouTube(YouTubeAuth auth, String liveChatId) {
+        stop();
+        if (liveChatId == null || liveChatId.isEmpty()) {
+            emitStatus("Chat do YouTube: esta live não tem chat disponível.");
+            return;
+        }
+        running = true;
+        thread = new Thread(() -> runYouTube(auth, liveChatId),
+                "youtube-chat");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private void runYouTube(YouTubeAuth auth, String liveChatId) {
+        String pageToken = "";
+        boolean firstPage = true;
+        try {
+            emitStatus("Chat do YouTube conectado.");
+            while (running) {
+                String token = auth.accessTokenBlocking();
+                String url = "https://youtube.googleapis.com/youtube/v3/"
+                        + "liveChatMessages?part=snippet,authorDetails"
+                        + "&liveChatId="
+                        + URLEncoder.encode(liveChatId, "UTF-8")
+                        + "&maxResults=200"
+                        + (pageToken.isEmpty() ? ""
+                        : "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8"));
+                JSONObject json = YouTubeAuth.getJson(url, token);
+                if (json.has("error")) {
+                    emitStatus("Chat do YouTube parou: "
+                            + YouTubeAuth.friendlyError(json));
+                    return;
+                }
+                // A primeira página traz mensagens antigas: só marca o
+                // ponto de partida, sem mostrar/ler o que já passou.
+                if (!firstPage) {
+                    JSONArray items = json.optJSONArray("items");
+                    if (items != null) {
+                        for (int i = 0; i < items.length(); i++) {
+                            JSONObject item = items.getJSONObject(i);
+                            JSONObject snippet = item.optJSONObject("snippet");
+                            if (snippet == null
+                                    || !"textMessageEvent".equals(
+                                    snippet.optString("type"))) {
+                                continue;
+                            }
+                            String text = snippet
+                                    .optJSONObject("textMessageDetails") == null
+                                    ? snippet.optString("displayMessage", "")
+                                    : snippet.getJSONObject(
+                                            "textMessageDetails")
+                                            .optString("messageText", "");
+                            String user = item.optJSONObject("authorDetails")
+                                    == null ? "alguém"
+                                    : item.getJSONObject("authorDetails")
+                                            .optString("displayName", "alguém");
+                            if (!text.isEmpty()) emitMessage(user, text);
+                        }
+                    }
+                }
+                firstPage = false;
+                pageToken = json.optString("nextPageToken", pageToken);
+                long wait = Math.max(5000,
+                        json.optLong("pollingIntervalMillis", 5000));
+                Thread.sleep(wait);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            if (running) {
+                emitStatus("Chat do YouTube desconectou: "
+                        + YouTubeAuth.safeMessage(e));
+            }
+        } finally {
+            running = false;
+        }
+    }
+
     public synchronized void stop() {
         running = false;
         try {
@@ -95,6 +182,8 @@ public class ChatReader {
         } catch (Exception ignored) {
         }
         socket = null;
+        if (thread != null) thread.interrupt();
+        thread = null;
     }
 
     private void emitMessage(String user, String text) {

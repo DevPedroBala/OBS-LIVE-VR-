@@ -35,6 +35,19 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
     private SharedPreferences prefs;
     private UpdateChecker updater;
+    private YouTubeAuth ytAuth;
+    private YouTubeLive ytLive;
+    private Button btLogin;
+    private Button btLogout;
+    private TextView tvAccount;
+    private EditText etTitle;
+    private RadioButton rbPrivacyPublic;
+    private RadioButton rbPrivacyUnlisted;
+    private RadioButton rbPrivacyPrivate;
+    // Endereço RTMP já criado pela conta do YouTube, esperando a
+    // permissão de captura para começar o envio.
+    private String pendingAccountUrl;
+    private boolean creatingBroadcast;
     private RadioButton rbYoutube;
     private RadioButton rbTwitch;
     private RadioButton rbAudioMix;
@@ -64,6 +77,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("obs_live_vr", MODE_PRIVATE);
+        ytAuth = new YouTubeAuth(this);
+        ytLive = new YouTubeLive(this, ytAuth);
         updater = new UpdateChecker(this);
         updater.register();
 
@@ -92,18 +107,41 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbTwitch.setChecked(!youtube);
         root.addView(platform);
 
-        Button btLogin = button("Entrar com minha conta do YouTube (em breve)");
-        btLogin.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("Login do YouTube")
-                .setMessage("O login com a conta do YouTube está a caminho. "
-                        + "Ele precisa de uma credencial de desenvolvedor do Google "
-                        + "aprovada para o aplicativo.\n\nEnquanto isso, a live já "
-                        + "funciona colando a chave de transmissão aqui embaixo: "
-                        + "no YouTube, abra o Estúdio de Criação, depois "
-                        + "\"Transmitir ao vivo\" e copie a chave.")
-                .setPositiveButton("Entendi", null)
-                .show());
+        btLogin = button("Entrar com minha conta do YouTube");
+        btLogin.setOnClickListener(v -> onLoginClicked());
         root.addView(btLogin);
+        tvAccount = label("", 15, Color.rgb(140, 255, 170));
+        root.addView(tvAccount);
+        btLogout = button("Sair da conta do YouTube");
+        btLogout.setOnClickListener(v -> {
+            ytAuth.logout();
+            refreshAccount();
+            Toast.makeText(this, "Você saiu da conta do YouTube.",
+                    Toast.LENGTH_LONG).show();
+        });
+        root.addView(btLogout);
+
+        etTitle = new EditText(this);
+        etTitle.setHint("Título da live no YouTube");
+        etTitle.setTextColor(Color.WHITE);
+        etTitle.setHintTextColor(Color.GRAY);
+        etTitle.setText(prefs.getString("live_title",
+                "Live no Meta Quest - OBS Live VR"));
+        root.addView(etTitle, matchWrap());
+        RadioGroup privacy = new RadioGroup(this);
+        privacy.setOrientation(LinearLayout.HORIZONTAL);
+        rbPrivacyPublic = radio("Pública");
+        rbPrivacyUnlisted = radio("Não listada");
+        rbPrivacyPrivate = radio("Privada");
+        privacy.addView(rbPrivacyPublic);
+        privacy.addView(rbPrivacyUnlisted);
+        privacy.addView(rbPrivacyPrivate);
+        String savedPrivacy = prefs.getString("live_privacy", "public");
+        rbPrivacyPublic.setChecked("public".equals(savedPrivacy));
+        rbPrivacyUnlisted.setChecked("unlisted".equals(savedPrivacy));
+        rbPrivacyPrivate.setChecked("private".equals(savedPrivacy));
+        root.addView(privacy);
+        refreshAccount();
 
         etKey = new EditText(this);
         etKey.setHint("Chave de transmissão (fica só neste aparelho)");
@@ -144,6 +182,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             Intent svc = new Intent(this, LiveService.class);
             svc.setAction("STOP");
             startService(svc);
+            ChatReader.get().stop();
+            ytLive.completeBroadcast();
         });
         root.addView(btStop);
 
@@ -214,8 +254,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         Button btChat = button("Conectar no chat da Twitch");
         btChat.setOnClickListener(v -> connectChat());
         root.addView(btChat);
-        tvChat = label("Chat: ainda não conectado. O chat do YouTube entra "
-                + "junto com o login da conta.", 15, Color.LTGRAY);
+        tvChat = label("Chat: ainda não conectado. Na Twitch, toque no botão "
+                + "acima; no YouTube com a conta logada, o chat conecta "
+                + "sozinho quando a live começa.", 15, Color.LTGRAY);
         root.addView(tvChat);
 
         ScrollView scroll = new ScrollView(this);
@@ -225,6 +266,143 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         ChatReader.get().addListener(this);
         applyChatMode();
         applyVoiceGender();
+    }
+
+    // ---------- login com a conta do YouTube ----------
+    private void refreshAccount() {
+        boolean logged = ytAuth.isLoggedIn();
+        String name = ytAuth.channelName();
+        tvAccount.setText(logged
+                ? "Conta do YouTube conectada"
+                + (name.isEmpty() ? "." : ": " + name)
+                + " A live é criada sozinha, sem colar chave."
+                : "Sem conta conectada: entre com o YouTube ou cole a chave "
+                + "manual aqui embaixo.");
+        btLogin.setText(logged
+                ? "Entrar com outra conta do YouTube"
+                : "Entrar com minha conta do YouTube");
+        btLogout.setVisibility(logged
+                ? android.view.View.VISIBLE : android.view.View.GONE);
+    }
+
+    private boolean useYouTubeAccount() {
+        return rbYoutube.isChecked() && ytAuth.isLoggedIn();
+    }
+
+    private String privacy() {
+        if (rbPrivacyPrivate.isChecked()) return "private";
+        if (rbPrivacyUnlisted.isChecked()) return "unlisted";
+        return "public";
+    }
+
+    private void onLoginClicked() {
+        if (!ytAuth.hasCredential()) {
+            showCredentialDialog();
+            return;
+        }
+        startYouTubeLogin();
+    }
+
+    // Sem credencial do Google ainda: explica o passo que falta e deixa
+    // colar o ID e o segredo aqui mesmo (ficam só neste aparelho).
+    private void showCredentialDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(48, 24, 48, 0);
+        TextView text = label("Falta um passo único: criar a credencial "
+                + "grátis do aplicativo no Google Cloud e colar aqui.\n\n"
+                + "1. No celular ou PC, abra console.cloud.google.com e "
+                + "crie um projeto.\n"
+                + "2. Ative a \"YouTube Data API v3\".\n"
+                + "3. Configure a tela de consentimento OAuth (externa, "
+                + "em teste) e adicione seu e-mail como usuário de teste.\n"
+                + "4. Em Credenciais, crie um ID do cliente OAuth do tipo "
+                + "\"TVs e dispositivos de entrada limitada\".\n"
+                + "5. Cole o ID e o segredo aqui embaixo. Eles ficam salvos "
+                + "só neste Quest.\n\n"
+                + "Enquanto isso, a live continua funcionando com a chave "
+                + "manual.", 15, Color.WHITE);
+        box.addView(text);
+        EditText etClientId = new EditText(this);
+        etClientId.setHint("ID do cliente (termina com .apps.googleusercontent.com)");
+        etClientId.setText(ytAuth.clientId());
+        box.addView(etClientId, matchWrap());
+        EditText etClientSecret = new EditText(this);
+        etClientSecret.setHint("Segredo do cliente");
+        etClientSecret.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etClientSecret.setText(ytAuth.clientSecret());
+        box.addView(etClientSecret, matchWrap());
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        new AlertDialog.Builder(this)
+                .setTitle("Falta a credencial do Google")
+                .setView(scroll)
+                .setPositiveButton("Salvar e entrar", (dialog, which) -> {
+                    String id = etClientId.getText().toString().trim();
+                    String secret = etClientSecret.getText().toString().trim();
+                    if (id.isEmpty() || secret.isEmpty()) {
+                        Toast.makeText(this, "Cole o ID e o segredo para "
+                                + "continuar.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    ytAuth.saveCredential(id, secret);
+                    startYouTubeLogin();
+                })
+                .setNegativeButton("Agora não", null)
+                .show();
+    }
+
+    private void startYouTubeLogin() {
+        tvAccount.setText("Pedindo o código de login ao Google...");
+        ytAuth.startLogin(new YouTubeAuth.LoginCallback() {
+            private AlertDialog codeDialog;
+
+            @Override
+            public void onCode(String userCode, String verificationUrl) {
+                runOnUiThread(() -> {
+                    TextView text = label("No celular, abra " + verificationUrl
+                            + " e digite este código:\n\n" + userCode
+                            + "\n\nDepois escolha a conta do seu canal e "
+                            + "aceite. Esta tela fecha sozinha quando der "
+                            + "certo.", 20, Color.WHITE);
+                    text.setPadding(48, 24, 48, 24);
+                    codeDialog = new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Entrar com o YouTube")
+                            .setView(text)
+                            .setNegativeButton("Cancelar", (d, w) ->
+                                    ytAuth.cancelLogin())
+                            .setCancelable(false)
+                            .show();
+                });
+            }
+
+            @Override
+            public void onLoggedIn(String channelName) {
+                runOnUiThread(() -> {
+                    if (codeDialog != null) codeDialog.dismiss();
+                    refreshAccount();
+                    Toast.makeText(MainActivity.this,
+                            "Conta conectada"
+                                    + (channelName.isEmpty() ? "."
+                                    : ": " + channelName),
+                            Toast.LENGTH_LONG).show();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    if (codeDialog != null) codeDialog.dismiss();
+                    refreshAccount();
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Não deu para entrar")
+                            .setMessage(message)
+                            .setPositiveButton("Entendi", null)
+                            .show();
+                });
+            }
+        });
     }
 
     private Button saveButton(String text, int seconds) {
@@ -288,6 +466,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .putBoolean("youtube", rbYoutube.isChecked())
                 .putString("stream_key", etKey.getText().toString().trim())
                 .putString("twitch_channel", etChannel.getText().toString().trim())
+                .putString("live_title", etTitle.getText().toString().trim())
+                .putString("live_privacy", privacy())
                 .putString("audio_mode", audioMode())
                 .apply();
     }
@@ -300,10 +480,49 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
     private void requestCapture(int requestCode) {
         savePrefs();
-        if (requestCode == REQ_CAPTURE_LIVE
+        if (requestCode == REQ_CAPTURE_LIVE && useYouTubeAccount()
+                && pendingAccountUrl == null) {
+            // Com a conta logada, cria a transmissão no YouTube primeiro
+            // (a chave vem automática) e só depois pede a captura.
+            if (creatingBroadcast) return;
+            creatingBroadcast = true;
+            tvStatus.setText("Criando a live no seu canal do YouTube...");
+            String title = etTitle.getText().toString().trim();
+            if (title.isEmpty()) title = "Live no Meta Quest - OBS Live VR";
+            ytLive.createBroadcast(title, privacy(),
+                    new YouTubeLive.CreateCallback() {
+                        @Override
+                        public void onCreated(String rtmpUrl,
+                                              String broadcastId,
+                                              String liveChatId) {
+                            runOnUiThread(() -> {
+                                creatingBroadcast = false;
+                                pendingAccountUrl = rtmpUrl;
+                                requestCapture(REQ_CAPTURE_LIVE);
+                            });
+                        }
+
+                        @Override
+                        public void onError(String message) {
+                            runOnUiThread(() -> {
+                                creatingBroadcast = false;
+                                tvStatus.setText(message);
+                                new AlertDialog.Builder(MainActivity.this)
+                                        .setTitle("Não deu para criar a live")
+                                        .setMessage(message + "\n\nVocê ainda "
+                                                + "pode transmitir colando a "
+                                                + "chave manual.")
+                                        .setPositiveButton("Entendi", null)
+                                        .show();
+                            });
+                        }
+                    });
+            return;
+        }
+        if (requestCode == REQ_CAPTURE_LIVE && !useYouTubeAccount()
                 && etKey.getText().toString().trim().isEmpty()) {
-            Toast.makeText(this, "Cole sua chave de transmissão primeiro.",
-                    Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Entre com a conta do YouTube ou cole sua "
+                    + "chave de transmissão primeiro.", Toast.LENGTH_LONG).show();
             return;
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
@@ -323,6 +542,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQ_CAPTURE_LIVE && requestCode != REQ_CAPTURE_BUFFER) return;
         if (resultCode != RESULT_OK || data == null) {
+            pendingAccountUrl = null;
             tvStatus.setText("Permissão de captura negada. Sem ela não dá para "
                     + "transmitir nem gravar a tela.");
             return;
@@ -333,15 +553,26 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         svc.putExtra("result_data", data);
         svc.putExtra("audio_mode", audioMode());
         if (requestCode == REQ_CAPTURE_LIVE) {
-            String key = etKey.getText().toString().trim();
-            String url = rbYoutube.isChecked()
-                    ? "rtmp://a.rtmp.youtube.com/live2/" + key
-                    : "rtmp://live.twitch.tv/app/" + key;
-            svc.putExtra("url", url);
-            if (!rbYoutube.isChecked()
-                    && !etChannel.getText().toString().trim().isEmpty()) {
-                connectChat();
+            String url;
+            if (pendingAccountUrl != null) {
+                // Live criada pela conta: endereço e chave automáticos.
+                url = pendingAccountUrl;
+                pendingAccountUrl = null;
+                applyChatMode();
+                applyVoiceGender();
+                ChatReader.get().startYouTube(ytAuth,
+                        ytLive.currentLiveChatId());
+            } else {
+                String key = etKey.getText().toString().trim();
+                url = rbYoutube.isChecked()
+                        ? "rtmp://a.rtmp.youtube.com/live2/" + key
+                        : "rtmp://live.twitch.tv/app/" + key;
+                if (!rbYoutube.isChecked()
+                        && !etChannel.getText().toString().trim().isEmpty()) {
+                    connectChat();
+                }
             }
+            svc.putExtra("url", url);
         }
         startForegroundService(svc);
     }
