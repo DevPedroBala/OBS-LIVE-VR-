@@ -4,10 +4,13 @@ Aplicativo para Meta Quest para transmitir ao vivo a tela do Quest para
 YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
 
 ## O que já tem
-- Painel em português dentro do Quest, abrindo em janela grande, com menu lateral (Início, Fazer live, Configurações), cartões arredondados e tema escuro em degradê: escolha YouTube ou Twitch (o cartão de conta muda junto: login do YouTube ou canal + chave da Twitch). Todas as opções (plataforma, privacidade, áudio, chat texto/voz, voz masculina/feminina) mostram o selecionado bem visível.
-- **Login com a conta do YouTube** pelo fluxo de código de dispositivo
-  (igual às TVs): o app mostra um código, você autoriza em
-  google.com/device pelo celular e pronto — a live é criada sozinha no
+- Painel em português dentro do Quest, abrindo em janela grande, com barra esquerda com páginas de verdade (**Início, Conta, Fazer live, Chat, Replay** — clicar troca o centro inteiro e mostra só aquela página, com o item selecionado destacado; o estado AO VIVO fica visível na barra em qualquer página), cartões arredondados e tema azul com preto: escolha YouTube ou Twitch (o cartão de conta muda junto: login do YouTube ou canal + chave da Twitch). Todas as opções (plataforma, privacidade, áudio, chat texto/voz, voz masculina/feminina) mostram o selecionado bem visível.
+- **Login direto com a conta do YouTube**: apertando o botão, abre a
+  tela de contas do Google no navegador do próprio Quest (cliente
+  OAuth tipo Android, com PKCE), você escolhe a conta e volta para o
+  app já conectado, sem celular. Como alternativa continua o login
+  por código (igual às TVs, em google.com/device pelo celular). Nos
+  dois jeitos a live é criada sozinha no
   seu canal (nome, descrição, privacidade e imagem de capa escolhidos no app — sem imagem escolhida, a capa é automática: um print da tela do jogo tirado logo depois que a live começa; o link da live aparece na tela com botão de copiar/compartilhar), sem colar chave.
   O token fica salvo só no aparelho.
 - Chave de transmissão manual continua como alternativa (salva só no
@@ -65,11 +68,14 @@ YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
 
 ## Login do YouTube e compartilhar com amigos
 Quem baixa o aplicativo **não configura nada**: toca em **Entrar com minha
-conta do YouTube**, digita no celular o código mostrado no Quest em
-<https://google.com/device> e aceita. O login passa pelo servidor do
-aplicativo (`auth-worker/`, Cloudflare Worker), que guarda o ID e o segredo
-do cliente OAuth do Google como secrets — o segredo não fica no APK nem
-neste repositório. O token fica guardado só no Quest de cada pessoa.
+conta do YouTube** e escolhe a conta na tela do Google que abre no
+próprio Quest. O login direto usa o cliente OAuth tipo Android (ID
+público, sem segredo, com PKCE). A alternativa por código
+(<https://google.com/device> no celular) passa pelo servidor do
+aplicativo (`auth-worker/`, Cloudflare Worker), que guarda o segredo
+do cliente OAuth de TV como secret — segredo nenhum fica no APK nem
+neste repositório. O token fica guardado só no Quest de cada pessoa, e
+quem já estava conectado continua conectado ao atualizar.
 
 O botão **Compartilhar app** (e **Copiar link do app**) manda o link direto
 do APK mais novo para um amigo baixar e testar.
@@ -89,7 +95,8 @@ YouTube (na primeira vez pode levar até 24 horas após ativar).
 
 ## Como usar
 1. Instale o APK da última Release no Quest.
-2. YouTube: entre com a conta pelo código **ou** cole a chave manual.
+2. YouTube: entre com a conta na tela do Google no Quest (ou pelo
+   código no celular) **ou** cole a chave manual.
    Twitch: cole a chave e o nome do canal para o chat.
 3. Escolha o nome, a descrição e a imagem de capa da live (ficam salvos para a próxima) e toque em **Iniciar live** e permita a captura de tela. Com a conta
    logada, a transmissão é criada automaticamente; o app acompanha o YouTube e só avisa AO VIVO quando ele confirma (se ficar programada, ele coloca no ar sozinho); ao encerrar no app, ela termina no YouTube também.

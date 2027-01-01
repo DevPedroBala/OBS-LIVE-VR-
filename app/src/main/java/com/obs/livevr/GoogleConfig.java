@@ -3,11 +3,16 @@ package com.obs.livevr;
 // =====================================================================
 // LOGIN COM A CONTA DO YOUTUBE (versao para compartilhar)
 //
-// Quem baixa o aplicativo NAO precisa configurar nada: o login passa
-// pelo servidor do OBS Live VR (Cloudflare Worker), que guarda o ID e o
-// segredo do cliente OAuth do Google como secrets e conversa com o
-// Google. O segredo nunca fica neste aplicativo nem no repositorio
-// publico. A pessoa so digita o codigo em google.com/device.
+// Quem baixa o aplicativo NAO precisa configurar nada. O login
+// principal e direto: o botao abre o navegador do Quest na tela de
+// contas do Google (cliente OAuth tipo Android, com PKCE e esquema de
+// URL personalizado ligado no Google Cloud) e a pessoa escolhe a conta
+// ali mesmo, sem celular. O ID do cliente Android e publico e nao tem
+// segredo. Como alternativa continua o login por codigo
+// (google.com/device), que passa pelo servidor do OBS Live VR
+// (Cloudflare Worker), onde o segredo do cliente de TV fica guardado
+// como secret. Segredo nenhum fica neste aplicativo nem no
+// repositorio publico.
 //
 // Reserva escondida: segurando o botao de login, da para colar uma
 // credencial propria (ID + segredo) que fica salva so no aparelho. Ela
@@ -29,6 +34,23 @@ public final class GoogleConfig {
                     + "/releases/latest/download/OBS-Live-VR.apk";
     public static final String RELEASES_URL =
             "https://github.com/DevPedroBala/OBS-LIVE-VR-/releases/latest";
+
+    // Cliente OAuth tipo Android (pacote com.obs.livevr), para o login
+    // direto no navegador do Quest. ID publico, sem segredo: cliente
+    // Android nao tem segredo, a troca do codigo usa PKCE.
+    public static final String ANDROID_CLIENT_ID =
+            "493466570935-6qqhvhbtjhsqp8abtnasnjpso2rftap8"
+                    + ".apps.googleusercontent.com";
+
+    // Volta do login direto: esquema personalizado no formato que o
+    // Google exige para cliente Android (ID do cliente invertido),
+    // com "Ativar esquema de URL personalizado" ligado nas
+    // configuracoes avancadas do cliente no Google Cloud.
+    public static final String DIRECT_REDIRECT_SCHEME =
+            "com.googleusercontent.apps."
+                    + "493466570935-6qqhvhbtjhsqp8abtnasnjpso2rftap8";
+    public static final String DIRECT_REDIRECT_URI =
+            DIRECT_REDIRECT_SCHEME + ":/oauth2redirect";
 
     // Credencial manual de reserva (normalmente vazia; ver comentario
     // acima). NAO cole segredo aqui em versao publica.

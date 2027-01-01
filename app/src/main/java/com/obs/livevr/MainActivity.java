@@ -54,6 +54,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private YouTubeAuth ytAuth;
     private YouTubeLive ytLive;
     private Button btLogin;
+    private Button btLoginCode;
     private Button btLogout;
     private TextView tvAccount;
     private EditText etTitle;
@@ -64,6 +65,15 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private TextView tvThumbnailWarning;
     private TextView tvYouTubeStatus;
     private ScrollView mainScroll;
+    // Páginas de verdade: a barra esquerda troca o centro inteiro,
+    // mostrando só a página escolhida (nada empilhado com rolagem).
+    private LinearLayout[] pages;
+    private Button[] navButtons;
+    private int currentPage;
+    private TextView tvHomeAccount;
+    private TextView tvHomeLive;
+    private TextView tvSideLive;
+    private Button btHomeLogin;
     private android.view.View cardPlatform;
     private android.view.View cardLive;
     private android.view.View cardChat;
@@ -171,16 +181,20 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         sidebar.addView(badge);
         sidebar.addView(label("Transmita a tela do Quest, sem PC.", 14,
                 Color.rgb(170, 205, 220)));
-        Button navHome = button("⌂   Conta");
-        navHome.setOnClickListener(v -> scrollToCard(cardPlatform));
-        sidebar.addView(navHome);
-        Button navLive = button("▶   Live");
-        stylePrimary(navLive);
-        navLive.setOnClickListener(v -> scrollToCard(cardLive));
-        sidebar.addView(navLive);
-        Button navSettings = button("💬   Chat");
-        navSettings.setOnClickListener(v -> scrollToCard(cardChat));
-        sidebar.addView(navSettings);
+        // Barra esquerda: cada item abre a sua página no centro.
+        String[] navLabels = {"⌂   Início", "👤   Conta",
+                "▶   Fazer live", "💬   Chat", "⏪   Replay"};
+        navButtons = new Button[navLabels.length];
+        for (int i = 0; i < navLabels.length; i++) {
+            final int page = i;
+            navButtons[i] = button(navLabels[i]);
+            navButtons[i].setOnClickListener(v -> showPage(page));
+            sidebar.addView(navButtons[i]);
+        }
+        // Estado da live sempre visível na barra, em qualquer página.
+        tvSideLive = label("", 15, Color.rgb(140, 255, 170));
+        tvSideLive.setTypeface(Typeface.DEFAULT_BOLD);
+        sidebar.addView(tvSideLive);
         TextView sideHint = label("YouTube e Twitch direto do Quest. "
                 + "Chat por texto ou voz, replay igual console.", 14,
                 Color.rgb(150, 180, 200));
@@ -192,14 +206,48 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(40, 36, 40, 48);
 
-        TextView title = label("Fazer live", 34, Color.WHITE);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        root.addView(title);
-        root.addView(label("Escolha a plataforma, monte sua live e aperte "
-                + "o botão grande para entrar no ar.", 16,
-                Color.rgb(180, 205, 225)));
+        // Uma página por item da barra esquerda; só a escolhida fica
+        // visível no centro. Os cartões atuais moram cada um na sua
+        // página, então nenhuma função some na reorganização.
+        pages = new LinearLayout[5];
+        for (int i = 0; i < pages.length; i++) {
+            pages[i] = new LinearLayout(this);
+            pages[i].setOrientation(LinearLayout.VERTICAL);
+            pages[i].setVisibility(android.view.View.GONE);
+            root.addView(pages[i]);
+        }
+        LinearLayout pageHome = pages[0];
+        LinearLayout pageConta = pages[1];
+        LinearLayout pageLive = pages[2];
+        LinearLayout pageChat = pages[3];
+        LinearLayout pageReplay = pages[4];
 
-        root.addView(groupHeader("1 · CONTA E REGISTRO"));
+        // Página principal: boas-vindas, conta, botão grande para
+        // fazer live, estado da live e compartilhar (cartão abaixo).
+        // Nada de formulário empilhado aqui.
+        TextView title = label("OBS Live VR", 38, Color.WHITE);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        pageHome.addView(title);
+        pageHome.addView(label("Bem-vindo! Faça live do seu Meta Quest "
+                + "para o YouTube ou a Twitch, sem computador.", 17,
+                Color.rgb(180, 205, 225)));
+        LinearLayout homeCard = card();
+        tvHomeAccount = label("", 18, Color.rgb(140, 255, 170));
+        homeCard.addView(tvHomeAccount);
+        btHomeLogin = button("Entrar com minha conta do YouTube");
+        btHomeLogin.setOnClickListener(v -> onLoginClicked());
+        homeCard.addView(btHomeLogin);
+        Button btHomeLive = button("▶  FAZER LIVE");
+        stylePrimary(btHomeLive);
+        btHomeLive.setTextSize(26);
+        btHomeLive.setMinHeight(120);
+        btHomeLive.setOnClickListener(v -> showPage(2));
+        homeCard.addView(btHomeLive);
+        tvHomeLive = label("", 18, Color.rgb(140, 255, 170));
+        homeCard.addView(tvHomeLive);
+        pageHome.addView(homeCard);
+
+        pageConta.addView(groupHeader("CONTA E REGISTRO"));
         LinearLayout platformCard = card();
         cardPlatform = platformCard;
         platformCard.addView(section("Plataforma"));
@@ -228,7 +276,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             refreshPlatform();
         });
         platformCard.addView(platform);
-        root.addView(platformCard);
+        pageConta.addView(platformCard);
 
         LinearLayout accountCard = card();
         cardAccount = accountCard;
@@ -248,12 +296,19 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             return true;
         });
         ytSection.addView(btLogin);
-        ytSection.addView(label("Sem configurar nada: o aplicativo mostra "
-                + "um código, você digita esse código no celular em "
-                + "google.com/device e aceita. Ao entrar, o aplicativo "
-                + "acessa seu canal só para criar a live e mostrar o chat. "
-                + "O token fica guardado só neste Quest.", 15,
+        ytSection.addView(label("Sem configurar nada e sem celular: "
+                + "apertando o botão, abre a tela de contas do Google "
+                + "aqui no Quest, você escolhe a conta do seu canal e "
+                + "aceita. Ao entrar, o aplicativo acessa seu canal só "
+                + "para criar a live e mostrar o chat. O token fica "
+                + "guardado só neste Quest.", 15,
                 Color.LTGRAY));
+        btLoginCode = button("Entrar com código no celular");
+        btLoginCode.setOnClickListener(v -> startYouTubeLogin());
+        ytSection.addView(btLoginCode);
+        ytSection.addView(label("Alternativa: se a tela de contas não "
+                + "abrir aqui, use o código no celular em "
+                + "google.com/device.", 14, Color.LTGRAY));
         Button btPrivacy = button("Política de privacidade");
         btPrivacy.setOnClickListener(v -> openPrivacyPolicy());
         ytSection.addView(btPrivacy);
@@ -304,13 +359,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 + "live começa, usando o nome do canal acima.", 15,
                 Color.LTGRAY));
         accountCard.addView(twitchSection);
-        root.addView(accountCard);
+        pageConta.addView(accountCard);
 
         LinearLayout shareCard = card();
         shareCard.addView(section("Compartilhar com amigos"));
         shareCard.addView(label("Mande o aplicativo para um amigo testar: "
                 + "ele baixa pelo link, instala no Quest e entra com a "
-                + "conta do YouTube dele pelo código, sem configurar nada.",
+                + "conta do YouTube dele na tela de contas do Google, sem "
+                + "configurar nada.",
                 15, Color.LTGRAY));
         LinearLayout shareRow = new LinearLayout(this);
         shareRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -325,10 +381,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         shareRow.addView(btCopyApp);
         shareCard.addView(shareRow);
-        root.addView(shareCard);
+        pageHome.addView(shareCard);
 
-        TextView liveHeader = groupHeader("2 · SUA LIVE");
-        root.addView(liveHeader);
+        pageLive.addView(groupHeader("FAZER LIVE"));
         LinearLayout liveCard = card();
         cardLive = liveCard;
         liveCard.addView(section("Sua live no YouTube"));
@@ -433,7 +488,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         refreshLiveLink();
         refreshAccount();
 
-        root.addView(liveCard);
+        pageLive.addView(liveCard);
 
         LinearLayout manualCard = card();
         cardManual = manualCard;
@@ -447,9 +502,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         etKey.setText(prefs.getString("stream_key", ""));
         fieldStyle(etKey);
         manualCard.addView(etKey, matchWrap());
-        // Chave manual é parte da conta/registro: entra antes da
-        // seção da live, não no meio dela.
-        root.addView(manualCard, root.indexOfChild(liveHeader));
+        // Chave manual é parte da conta/registro: fica na página
+        // Conta, junto do login.
+        pageConta.addView(manualCard);
 
         LinearLayout startCard = card();
         startCard.addView(section("Áudio e entrar ao vivo"));
@@ -507,7 +562,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         tvStatus = label(LiveService.status, 21, Color.rgb(140, 255, 170));
         startCard.addView(tvStatus);
 
-        root.addView(startCard);
+        pageLive.addView(startCard);
 
         LinearLayout replayCard = card();
         replayCard.addView(section("Replay (gravação em segundo plano)"));
@@ -533,7 +588,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         tvBuffer = label(LiveService.bufferStatus, 15, Color.rgb(160, 210, 255));
         replayCard.addView(tvBuffer);
 
-        root.addView(groupHeader("3 · CHAT DA LIVE"));
+        pageChat.addView(groupHeader("CHAT DA LIVE"));
         LinearLayout chatCard = card();
         cardChat = chatCard;
         chatCard.addView(section("Chat da live"));
@@ -676,10 +731,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                         ViewGroup.LayoutParams.MATCH_PARENT, 430));
         chatCard.addView(chatPanel);
 
-        root.addView(chatCard);
+        pageChat.addView(chatCard);
 
-        root.addView(groupHeader("4 · REPLAY"));
-        root.addView(replayCard);
+        pageReplay.addView(groupHeader("REPLAY"));
+        pageReplay.addView(replayCard);
 
         mainScroll = new ScrollView(this);
         mainScroll.addView(root);
@@ -721,6 +776,60 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         refreshPlatform();
         applyChatMode();
         applyVoiceGender();
+        refreshAccount();
+        refreshStatus();
+        showPage(0);
+        // Se o app abriu pela volta do login direto (navegador ->
+        // esquema personalizado), conclui a entrada agora.
+        handleDirectLoginIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleDirectLoginIntent(intent);
+    }
+
+    private void handleDirectLoginIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        Uri data = intent.getData();
+        if (!GoogleConfig.DIRECT_REDIRECT_SCHEME.equals(data.getScheme())) {
+            return;
+        }
+        tvAccount.setText("Voltou do Google, concluindo a entrada...");
+        ytAuth.handleDirectRedirect(data, new YouTubeAuth.LoginCallback() {
+            @Override
+            public void onCode(String userCode, String verificationUrl) {
+                // Login direto não mostra código.
+            }
+
+            @Override
+            public void onLoggedIn(String channelName) {
+                runOnUiThread(() -> {
+                    refreshAccount();
+                    Toast.makeText(MainActivity.this,
+                            "Conta conectada"
+                                    + (channelName.isEmpty() ? "."
+                                    : ": " + channelName),
+                            Toast.LENGTH_LONG).show();
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                runOnUiThread(() -> {
+                    refreshAccount();
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Não deu para entrar")
+                            .setMessage(message)
+                            .setPositiveButton("Entendi", null)
+                            .setNeutralButton("Entrar com código",
+                                    (d, w) -> startYouTubeLogin())
+                            .show();
+                });
+            }
+        });
     }
 
     // ---------- login com a conta do YouTube ----------
@@ -738,6 +847,18 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 : "Entrar com minha conta do YouTube");
         btLogout.setVisibility(logged
                 ? android.view.View.VISIBLE : android.view.View.GONE);
+        if (tvHomeAccount != null) {
+            tvHomeAccount.setText(logged
+                    ? "Conta do YouTube conectada"
+                    + (name.isEmpty() ? "." : ": " + name)
+                    : "Sem conta conectada. Entre com o YouTube para a "
+                    + "live ser criada sozinha, sem colar chave.");
+        }
+        if (btHomeLogin != null) {
+            btHomeLogin.setText(logged
+                    ? "Entrar com outra conta do YouTube"
+                    : "Entrar com minha conta do YouTube");
+        }
     }
 
     private boolean useYouTubeAccount() {
@@ -751,8 +872,29 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     private void onLoginClicked() {
-        // Login direto pelo servidor do aplicativo, sem configuração.
-        startYouTubeLogin();
+        // Login direto: abre a tela de contas do Google no navegador
+        // do Quest. A volta chega pelo esquema personalizado em
+        // handleDirectLoginIntent. O código no celular continua no
+        // botão de baixo, como alternativa.
+        tvAccount.setText("Abrindo a tela de contas do Google aqui no "
+                + "Quest. Escolha a conta do seu canal e aceite; você "
+                + "volta para o aplicativo já conectado.");
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse(ytAuth.directLoginUrl())));
+        } catch (Exception e) {
+            refreshAccount();
+            new AlertDialog.Builder(this)
+                    .setTitle("Não deu para abrir a tela de contas")
+                    .setMessage("Não consegui abrir o navegador do "
+                            + "Quest para escolher a conta do Google. "
+                            + "Você pode entrar pelo código no celular, "
+                            + "que continua funcionando.")
+                    .setPositiveButton("Entrar com código",
+                            (d, w) -> startYouTubeLogin())
+                    .setNegativeButton("Agora não", null)
+                    .show();
+        }
     }
 
     private void openPrivacyPolicy() {
@@ -770,8 +912,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 + "Quest direto para o YouTube ou Twitch, sem computador:\n"
                 + GoogleConfig.DOWNLOAD_URL
                 + "\nInstala o APK no Quest, abre o aplicativo e toca em "
-                + "\"Entrar com minha conta do YouTube\": ele mostra um "
-                + "código para digitar no celular em google.com/device.";
+                + "\"Entrar com minha conta do YouTube\" e escolhe a "
+                + "conta na tela do Google que abre no Quest.";
     }
 
     private void shareApp() {
@@ -1254,7 +1396,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             Toast.makeText(this, "Cole a chave de transmissão da Twitch "
                     + "no cartão Sua conta da Twitch primeiro.",
                     Toast.LENGTH_LONG).show();
-            scrollToCard(cardAccount);
+            showPage(1);
             return;
         }
         if (requestCode == REQ_CAPTURE_LIVE && rbYoutube.isChecked()
@@ -1360,6 +1502,15 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }
         tvStatus.setText(text);
         tvBuffer.setText(LiveService.bufferStatus);
+        // Estado da live visível no Início e na barra esquerda, em
+        // qualquer página, mesmo trocando de página ao vivo.
+        if (tvHomeLive != null) tvHomeLive.setText(text);
+        if (tvSideLive != null) {
+            tvSideLive.setText(LiveService.streaming
+                    ? "● AO VIVO" + (LiveService.startedAt > 0
+                    ? text.substring(text.lastIndexOf("•")) : "")
+                    : "");
+        }
     }
 
     @Override
@@ -1707,9 +1858,33 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }, 10000);
     }
 
-    private void scrollToCard(android.view.View target) {
-        if (mainScroll == null || target == null) return;
-        mainScroll.post(() -> mainScroll.smoothScrollTo(0, target.getTop()));
+    // Troca a página do centro: só a escolhida fica visível, o item
+    // dela fica destacado na barra esquerda e a rolagem volta ao
+    // topo. Não mexe em live, chat nem conta: é só visibilidade.
+    private void showPage(int page) {
+        if (pages == null || page < 0 || page >= pages.length) return;
+        currentPage = page;
+        for (int i = 0; i < pages.length; i++) {
+            pages[i].setVisibility(i == page
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
+            if (navButtons != null && navButtons[i] != null) {
+                styleNav(navButtons[i], i == page);
+            }
+        }
+        if (mainScroll != null) {
+            mainScroll.post(() -> mainScroll.scrollTo(0, 0));
+        }
+    }
+
+    private void styleNav(Button button, boolean selected) {
+        int fill = selected ? Color.rgb(12, 90, 190)
+                : Color.rgb(10, 16, 28);
+        int stroke = selected ? Color.rgb(120, 200, 255)
+                : Color.rgb(35, 80, 140);
+        button.setBackground(rounded(fill, stroke, 24, selected ? 4 : 2));
+        button.setOnFocusChangeListener((v, hasFocus) -> v.setBackground(
+                rounded(fill, hasFocus ? Color.rgb(255, 214, 90) : stroke,
+                        24, hasFocus ? 6 : (selected ? 4 : 2))));
     }
 
     private RadioButton radio(String text) {
