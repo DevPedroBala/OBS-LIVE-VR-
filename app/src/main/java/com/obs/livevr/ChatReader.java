@@ -100,7 +100,11 @@ public class ChatReader {
     public synchronized void startYouTube(YouTubeAuth auth, String liveChatId) {
         stop();
         if (liveChatId == null || liveChatId.isEmpty()) {
-            emitStatus("Chat do YouTube: esta live não tem chat disponível.");
+            emitStatus("Chat do YouTube desativado: os comentários/chat "
+                    + "desta live estão desativados no YouTube. Para "
+                    + "ativar, abra o YouTube Studio, entre na live e "
+                    + "ative os comentários/chat (e confira se a live não "
+                    + "está marcada como conteúdo para crianças).");
             return;
         }
         running = true;
@@ -126,8 +130,19 @@ public class ChatReader {
                         : "&pageToken=" + URLEncoder.encode(pageToken, "UTF-8"));
                 JSONObject json = YouTubeAuth.getJson(url, token);
                 if (json.has("error")) {
-                    emitStatus("Chat do YouTube parou: "
-                            + YouTubeAuth.friendlyError(json));
+                    String detail = json.toString();
+                    if (detail.contains("liveChatDisabled")
+                            || detail.contains("liveChatEnded")
+                            || detail.contains("liveChatNotFound")) {
+                        emitStatus("Chat do YouTube desativado: os "
+                                + "comentários/chat desta live estão "
+                                + "desativados no YouTube. Para ativar, "
+                                + "abra o YouTube Studio, entre na live e "
+                                + "ative os comentários/chat.");
+                    } else {
+                        emitStatus("Chat do YouTube parou: "
+                                + YouTubeAuth.friendlyError(json));
+                    }
                     return;
                 }
                 // A primeira página traz mensagens antigas: só marca o

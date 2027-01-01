@@ -33,6 +33,7 @@ import com.pedro.encoder.input.sources.audio.MixAudioSource;
 import com.pedro.encoder.input.sources.video.NoVideoSource;
 import com.pedro.encoder.input.sources.video.ScreenSource;
 import com.pedro.library.generic.GenericStream;
+import com.pedro.library.view.TakePhotoCallback;
 
 // Serviço em primeiro plano que segura a captura de tela e transmite via RTMP
 // para YouTube ou Twitch, com áudio do jogo + microfone misturados (MixAudioSource).
@@ -48,7 +49,21 @@ public class LiveService extends Service implements ConnectChecker {
     private static final int SEGMENT_MS = 30000;
     private static final int MAX_SEGMENTS = 7; // 6 completos (3 min) + o atual
 
+    private static volatile LiveService instance;
     private GenericStream stream;
+
+    // Tira um print do quadro atual da captura (a tela do jogo/live).
+    // Usado para a capa automatica da live no YouTube.
+    public static boolean takeFramePhoto(TakePhotoCallback callback) {
+        LiveService service = instance;
+        if (service == null || service.stream == null) return false;
+        try {
+            service.stream.getGlInterface().takePhoto(callback);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
     private MediaProjection projection;
     private boolean prepared = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -59,6 +74,7 @@ public class LiveService extends Service implements ConnectChecker {
     @Override
     public void onCreate() {
         super.onCreate();
+        instance = this;
         stream = new GenericStream(getBaseContext(), this,
                 new NoVideoSource(), new MicrophoneSource());
         // A captura só gera quadros quando a tela muda; força render contínuo.
@@ -298,6 +314,7 @@ public class LiveService extends Service implements ConnectChecker {
 
     @Override
     public void onDestroy() {
+        if (instance == this) instance = null;
         stopBuffer();
         stopLive();
         try {
