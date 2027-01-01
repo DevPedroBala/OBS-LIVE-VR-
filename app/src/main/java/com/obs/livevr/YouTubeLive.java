@@ -63,7 +63,15 @@ public class YouTubeLive {
         return id.isEmpty() ? "" : "https://www.youtube.com/watch?v=" + id;
     }
 
+    // Só devolve o chat se ele for da live atual: nunca reutiliza o
+    // chat de uma live anterior.
     public String currentLiveChatId() {
+        String broadcastId = currentBroadcastId();
+        if (broadcastId.isEmpty()
+                || !broadcastId.equals(prefs.getString(
+                "yt_live_chat_broadcast_id", ""))) {
+            return "";
+        }
         return prefs.getString("yt_live_chat_id", "");
     }
 
@@ -92,6 +100,8 @@ public class YouTubeLive {
                         // Sem tela de monitoramento: a live pode ir direto
                         // para o ar, sem parar em "teste"/programada.
                         .put("enableMonitorStream", false)
+                        // Chat da live ja nasce ativado.
+                        .put("enableLiveChat", true)
                         .put("enableDvr", true)
                         .put("latencyPreference", "low");
                 JSONObject broadcastBody = new JSONObject()
@@ -150,6 +160,7 @@ public class YouTubeLive {
                         .putString("yt_last_broadcast_id", broadcastId)
                         .putString("yt_stream_id", streamId)
                         .putString("yt_live_chat_id", liveChatId)
+                        .putString("yt_live_chat_broadcast_id", broadcastId)
                         .apply();
                 String url = address.endsWith("/")
                         ? address + streamName
@@ -289,6 +300,7 @@ public class YouTubeLive {
         }
         cancelWatch();
         prefs.edit().remove("yt_broadcast_id").remove("yt_live_chat_id")
+                .remove("yt_live_chat_broadcast_id")
                 .remove("yt_stream_id")
                 .apply();
         if (broadcastId.isEmpty() || !auth.isLoggedIn()) return;
@@ -307,6 +319,94 @@ public class YouTubeLive {
     }
 
 
+    public interface ThumbnailCallback {
+        void onResult(String warning);
+    }
+
+    // Capa automatica: print da tela do jogo tirado depois que a live
+    // comeca, enviado como capa da transmissao atual.
+    public void uploadAutoThumbnail(Bitmap frame, ThumbnailCallback callback) {
+        final String broadcastId = currentBroadcastId();
+        Thread thread = new Thread(() -> {
+            try {
+                if (broadcastId.isEmpty() || frame == null) {
+                    callback.onResult("Não consegui tirar o print do jogo "
+                            + "para a capa automática. A live continua "
+                            + "normal, sem a imagem.");
+                    return;
+                }
+                byte[] jpeg = bitmapJpeg(frame);
+                if (jpeg == null) {
+                    callback.onResult("Não consegui preparar o print do "
+                            + "jogo para a capa automática. A live "
+                            + "continua normal, sem a imagem.");
+                    return;
+                }
+                String token = auth.accessTokenBlocking();
+                callback.onResult(sendThumbnail(token, broadcastId, jpeg));
+            } catch (Exception e) {
+                callback.onResult("Não consegui enviar a capa automática ("
+                        + YouTubeAuth.safeMessage(e) + "). A live continua "
+                        + "normal, sem a imagem.");
+            }
+        }, "youtube-auto-thumbnail");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    // O liveChatId muitas vezes so aparece depois que a live entra no ar.
+    // Procura por ate ~2 minutos (e quem chamou tenta de novo quando a
+    // live entra no ar); se nao vier, o chat/comentarios estao
+    // desativados no canal/live e quem chamou avisa a pessoa.
+    public interface ChatIdCallback {
+        void onChatId(String liveChatId);
+    }
+
+    public void ensureLiveChatId(ChatIdCallback callback) {
+        final String broadcastId = currentBroadcastId();
+        String saved = currentLiveChatId();
+        if (!saved.isEmpty()) {
+            callback.onChatId(saved);
+            return;
+        }
+        if (broadcastId.isEmpty()) {
+            callback.onChatId("");
+            return;
+        }
+        Thread thread = new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 120 * 1000L;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    String token = auth.accessTokenBlocking();
+                    JSONObject json = YouTubeAuth.getJson(API_BASE
+                            + "liveBroadcasts?part=snippet&id=" + broadcastId,
+                            token);
+                    if (json.has("items")
+                            && json.getJSONArray("items").length() > 0) {
+                        JSONObject snippet = json.getJSONArray("items")
+                                .getJSONObject(0).optJSONObject("snippet");
+                        String chatId = snippet == null ? ""
+                                : snippet.optString("liveChatId", "");
+                        if (!chatId.isEmpty()) {
+                            prefs.edit().putString("yt_live_chat_id", chatId)
+                                    .putString("yt_live_chat_broadcast_id",
+                                            broadcastId)
+                                    .apply();
+                            callback.onChatId(chatId);
+                            return;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                try { Thread.sleep(5000); }
+                catch (InterruptedException e) { return; }
+            }
+            callback.onChatId("");
+        }, "youtube-find-chat");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     // Envia a imagem de capa (thumbnails.set). Nunca derruba a live: se o
     // YouTube recusar, devolve um aviso em português e a live segue sem capa.
     private String uploadThumbnail(String token, String broadcastId,
@@ -318,6 +418,17 @@ public class YouTubeLive {
                         + "de capa escolhida. A live continua normal, sem "
                         + "a imagem.";
             }
+            return sendThumbnail(token, broadcastId, jpeg);
+        } catch (Exception e) {
+            return "A live foi criada, mas não consegui enviar a imagem de "
+                    + "capa (" + YouTubeAuth.safeMessage(e) + "). A live "
+                    + "continua normal, sem a imagem.";
+        }
+    }
+
+    private String sendThumbnail(String token, String broadcastId,
+                                 byte[] jpeg) {
+        try {
             String boundary = "obs-live-vr-" + System.currentTimeMillis();
             HttpURLConnection conn = (HttpURLConnection) new URL(
                     "https://youtube.googleapis.com/upload/youtube/v3/"
@@ -384,6 +495,15 @@ public class YouTubeLive {
                     .openInputStream(uri)) {
                 bitmap = BitmapFactory.decodeStream(in, null, options);
             }
+            return bitmapJpeg(bitmap);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // Reduz para no maximo 1280x720 e menos de 2 MB, em JPEG.
+    private byte[] bitmapJpeg(Bitmap bitmap) {
+        try {
             if (bitmap == null) return null;
             float scale = Math.min(1f, Math.min(1280f / bitmap.getWidth(),
                     720f / bitmap.getHeight()));

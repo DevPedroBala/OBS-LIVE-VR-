@@ -12,11 +12,32 @@
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden">
+            android:resizeableActivity="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout">
+            <!-- Janela grande no Quest: abre no maior tamanho confortavel
+                 do painel 2D do Horizon OS (maximo 1600x960dp). -->
+            <layout android:defaultWidth="1600dp"
+                android:defaultHeight="960dp"
+                android:minWidth="800dp"
+                android:minHeight="500dp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+        <!-- Painel pequeno só com o chat, em janela separada do painel
+             principal, para deixar ao lado do jogo no Quest. -->
+        <activity android:name=".ChatActivity" android:exported="false"
+            android:resizeableActivity="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.obs.livevr.chat"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout">
+            <layout android:defaultWidth="720dp"
+                android:defaultHeight="540dp"
+                android:minWidth="420dp"
+                android:minHeight="300dp" />
         </activity>
         <service android:name=".LiveService"
             android:foregroundServiceType="mediaProjection|microphone"
