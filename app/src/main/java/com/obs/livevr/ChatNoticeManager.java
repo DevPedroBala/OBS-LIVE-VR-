@@ -5,7 +5,6 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.app.Person;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -17,6 +16,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
@@ -27,26 +29,22 @@ import android.widget.TextView;
 
 import java.util.ArrayDeque;
 
-// Aviso de texto do chat pensado para aparecer NA TELA DO JOGO.
+// Aviso de texto do chat pensado para aparecer ONDE O PEDRO ESTIVER
+// (jogo, YouTube, outro app) SEM escurecer a tela.
 //
-// Caminho principal no aparelho do Pedro: a janelinha overlay, que
-// foi o aviso que realmente chegou para ele no teste da v1.17. Ela
-// tem SOMENTE a borda azul e as letras (nome amarelo + mensagem
-// branca grande, com sombra forte): fundo transparente dentro e
-// fora do cartao, janela do tamanho exato do cartao, sem escurecer
-// o resto da tela. Fica no meio, bem acima do centro, para nao
-// ficar na frente da arma/mira em jogo de tiro.
-//
-// A notificacao de sistema continua como complemento (canal de
-// importancia alta, categoria mensagem, nome + texto completo),
-// mas sozinha ela nao apareceu para o Pedro dentro do jogo. Sem a
-// permissao da janelinha, nada trava: notificacao + banner dentro
-// do app (fallback) + painel Ver chat continuam.
+// Caminho principal: a NOTIFICACAO DE SISTEMA do Quest, em canal de
+// importancia alta. E a camada que o Horizon OS desenha por cima de
+// jogo imersivo. A janelinha overlay (SYSTEM_ALERT_WINDOW) vira um
+// painel 2D opaco no Horizon OS: o sistema pinta preto atras dela
+// mesmo com janela transparente e do tamanho do cartao (testado na
+// v1.17 e na v1.19 no Quest do Pedro). Por isso ela fica DESLIGADA
+// por padrao e so entra se ele ligar a opcao no app, sabendo do
+// fundo preto.
 //
 // Este gerenciador escuta o ChatReader sozinho (inicializado pela
 // tela principal e pelo servico da live), entao o aviso sai mesmo
-// com o app em segundo plano e o Pedro dentro do jogo. No modo voz
-// ele nao faz nada: texto OU voz, nunca os dois.
+// com o app em segundo plano. No modo voz ele nao faz nada: texto
+// OU voz, nunca os dois.
 public class ChatNoticeManager implements ChatReader.Listener {
     public interface BannerFallback {
         void showBanner(String user, String text);
@@ -55,7 +53,7 @@ public class ChatNoticeManager implements ChatReader.Listener {
     // Canal novo (o antigo "chat_live" pode ter sido rebaixado nas
     // configuracoes do aparelho; importancia de canal ja criado nao
     // muda pelo codigo). Importancia alta = heads-up por cima do jogo.
-    public static final String CHANNEL_ID = "chat_live_jogo_v2";
+    public static final String CHANNEL_ID = "chat_live_jogo_v3";
 
     private static ChatNoticeManager instance;
 
@@ -115,8 +113,11 @@ public class ChatNoticeManager implements ChatReader.Listener {
         createChannel();
         NotificationChannel channel =
                 nm.getNotificationChannel(CHANNEL_ID);
+        // Heads-up por cima do jogo exige importancia ALTA; canal
+        // rebaixado nas configuracoes nao alerta, entao nao conta
+        // como permitido.
         return channel != null && channel.getImportance()
-                != NotificationManager.IMPORTANCE_NONE;
+                >= NotificationManager.IMPORTANCE_HIGH;
     }
 
     public boolean notificationChannelSilenced() {
@@ -138,6 +139,29 @@ public class ChatNoticeManager implements ChatReader.Listener {
         }
     }
 
+    // Janelinha overlay: opcional e DESLIGADA por padrao, porque no
+    // Horizon OS ela aparece com fundo preto atras (painel 2D opaco),
+    // escurecendo a tela do jogo.
+    public boolean overlayCardEnabled() {
+        return appContext.getSharedPreferences("obs_live_vr",
+                Context.MODE_PRIVATE)
+                .getBoolean("overlay_card_enabled", false);
+    }
+
+    public void setOverlayCardEnabled(boolean enabled) {
+        appContext.getSharedPreferences("obs_live_vr",
+                Context.MODE_PRIVATE).edit()
+                .putBoolean("overlay_card_enabled", enabled).apply();
+        if (!enabled) {
+            handler.post(() -> {
+                overlayQueue.clear();
+                handler.removeCallbacks(hideOverlay);
+                removeOverlayView();
+                overlayShowing = false;
+            });
+        }
+    }
+
     @Override
     public void onMessage(String user, String text) {
         SharedPreferences prefs = appContext.getSharedPreferences(
@@ -152,13 +176,14 @@ public class ChatNoticeManager implements ChatReader.Listener {
         // Status fica no painel Ver chat; nao vira notificacao.
     }
 
-    // Aviso completo: janelinha overlay (principal, se permitida)
-    // + notificacao de sistema (complemento); sem overlay, banner
-    // dentro do app como fallback.
+    // Aviso completo: notificacao de sistema (principal, nao
+    // escurece nada) + banner dentro do app como fallback quando
+    // ele esta no app. A janelinha overlay so entra se ele ligou a
+    // opcao sabendo do fundo preto no Quest.
     public void showNotice(String user, String text) {
         postSystemNotification(user, text);
         handler.post(() -> {
-            if (overlayAllowed() && !overlayBroken) {
+            if (overlayCardEnabled() && overlayAllowed() && !overlayBroken) {
                 while (overlayQueue.size() >= 12) {
                     overlayQueue.pollFirst();
                 }
@@ -171,12 +196,14 @@ public class ChatNoticeManager implements ChatReader.Listener {
         });
     }
 
-    // Teste guiado: agenda um aviso para daqui a alguns segundos, para
-    // o Pedro entrar no jogo e ver se a notificacao chega la dentro.
+    // Teste guiado: agenda SOMENTE a notificacao de sistema (sem
+    // janelinha overlay), para separar os problemas: se ela chega
+    // dentro do jogo, o caminho principal esta funcionando e nada
+    // escurece a tela.
     public void scheduleTestNotice(int delaySeconds) {
-        handler.postDelayed(() -> showNotice("OBS Live VR",
+        handler.postDelayed(() -> postSystemNotification("OBS Live VR",
                 "Teste: se voce esta lendo isto dentro do jogo, "
-                        + "o aviso do chat esta funcionando."),
+                        + "a notificacao do chat esta funcionando."),
                 delaySeconds * 1000L);
     }
 
@@ -191,6 +218,15 @@ public class ChatNoticeManager implements ChatReader.Listener {
         channel.setDescription("Aviso por cima do jogo com nome e "
                 + "mensagem quando alguem escreve no chat da live "
                 + "(modo texto).");
+        Uri sound = RingtoneManager.getDefaultUri(
+                RingtoneManager.TYPE_NOTIFICATION);
+        if (sound != null) {
+            channel.setSound(sound, new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(
+                            AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build());
+        }
         channel.enableVibration(true);
         channel.setVibrationPattern(new long[]{0, 120, 80, 120});
         channel.enableLights(true);
@@ -218,26 +254,26 @@ public class ChatNoticeManager implements ChatReader.Listener {
                     PendingIntent.FLAG_UPDATE_CURRENT
                             | PendingIntent.FLAG_IMMUTABLE);
             long now = System.currentTimeMillis();
-            // MessagingStyle: o sistema mostra como conversa, com o
-            // nome da pessoa e a mensagem completa e legivel no
-            // aviso expandido (heads-up) por cima do jogo.
-            Person sender = new Person.Builder().setName(user).build();
-            Notification.MessagingStyle style =
-                    new Notification.MessagingStyle(sender)
-                            .setConversationTitle("Chat da live")
-                            .addMessage(text, now, sender);
+            // Notificacao simples e direta (titulo = nome, texto
+            // completo expandido). Nada de MessagingStyle: com o
+            // remetente como "usuario" da conversa, o Android pode
+            // tratar como mensagem propria e nao alertar (sem
+            // heads-up) -- suspeito de a notificacao nao ter
+            // chegado sozinha no teste da v1.17.
             Notification notification = new Notification.Builder(
                     appContext, CHANNEL_ID)
                     .setSmallIcon(android.R.drawable.sym_action_chat)
-                    .setContentTitle(user)
+                    .setContentTitle("💬 " + user)
                     .setContentText(text)
                     .setSubText("Chat da live")
-                    .setStyle(style)
+                    .setStyle(new Notification.BigTextStyle()
+                            .setBigContentTitle("💬 " + user)
+                            .bigText(text))
+                    .setTicker(user + ": " + text)
+                    .setColor(Color.rgb(60, 150, 255))
                     .setCategory(Notification.CATEGORY_MESSAGE)
                     .setVisibility(Notification.VISIBILITY_PUBLIC)
                     .setPriority(Notification.PRIORITY_MAX)
-                    .setDefaults(Notification.DEFAULT_SOUND
-                            | Notification.DEFAULT_VIBRATE)
                     .setVibrate(new long[]{0, 120, 80, 120})
                     .setLights(Color.rgb(60, 150, 255), 500, 500)
                     .setShowWhen(true)
@@ -254,7 +290,7 @@ public class ChatNoticeManager implements ChatReader.Listener {
         }
     }
 
-    // ---------- janelinha overlay (principal) ----------
+    // ---------- janelinha overlay (opcional, desligada) ----------
 
     private void showNextOverlay() {
         if (overlayShowing) return;
