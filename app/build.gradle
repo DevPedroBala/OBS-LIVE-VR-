@@ -24,6 +24,9 @@ android {
         targetSdk 34
         versionCode obsVersionCode
         versionName obsVersionName
+        // Quest e arm64; filtrar evita carregar bibliotecas de outras
+        // arquiteturas (a voz offline sherpa-onnx e grande).
+        ndk { abiFilters 'arm64-v8a' }
     }
     signingConfigs {
         release {
@@ -52,7 +55,39 @@ android {
     lint { abortOnError false }
 }
 
+// Voz offline propria do app (sherpa-onnx, Apache 2.0): o AAR oficial
+// (~57 MB) e baixado uma vez na compilacao, com SHA-256 conferido, em vez
+// de ficar guardado no repositorio. As vozes em si baixam no aparelho.
+def sherpaVersion = '1.13.2'
+def sherpaSha256 = 'aa5505c0ec4f8bdaee5f214a64ba3012be64f2aecc022e82a64f33392b8dd245'
+def sherpaAar = file("$buildDir/sherpa-onnx-${sherpaVersion}.aar")
+def sha256Of = { File f ->
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    f.withInputStream { input ->
+        byte[] buffer = new byte[65536]
+        int read
+        while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read)
+    }
+    digest.digest().collect { String.format('%02x', it) }.join('')
+}
+if (!(sherpaAar.isFile() && sha256Of(sherpaAar) == sherpaSha256)) {
+    sherpaAar.parentFile.mkdirs()
+    def sherpaUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${sherpaVersion}/sherpa-onnx-${sherpaVersion}.aar"
+    logger.lifecycle("Baixando sherpa-onnx ${sherpaVersion} (voz offline)...")
+    new URL(sherpaUrl).withInputStream { input ->
+        sherpaAar.withOutputStream { output -> output << input }
+    }
+    if (sha256Of(sherpaAar) != sherpaSha256) {
+        throw new GradleException('sherpa-onnx AAR com SHA-256 inesperado')
+    }
+}
+
 dependencies {
     // Codificador H.264/AAC + envio RTMP (biblioteca aberta, Apache 2.0).
     implementation 'com.github.pedroSG94.RootEncoder:library:2.8.2'
+    // Voz offline (sherpa-onnx/Kokoro) + Kotlin stdlib que ela usa +
+    // descompactar o pacote de vozes .tar.bz2 baixado no aparelho.
+    implementation files(sherpaAar)
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
+    implementation 'org.apache.commons:commons-compress:1.26.2'
 }

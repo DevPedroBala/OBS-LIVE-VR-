@@ -9,7 +9,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-// Voz de IA que le as mensagens do chat em voz alta (TTS do proprio Quest).
+// Voz de IA que le as mensagens do chat em voz alta. A voz principal e a
+// propria do aplicativo (OfflineVoice, offline, masculina/feminina pt-BR),
+// porque o Quest pode nao ter motor de voz do sistema funcionando; o TTS
+// do sistema fica so como alternativa enquanto as vozes nao baixam.
 // Robusto para o Quest: espera a inicializacao, escolhe a melhor voz
 // disponivel (pt-BR, depois pt, depois qualquer uma), diferencia
 // masculina/feminina pela voz quando existe e pelo tom quando nao existe,
@@ -22,6 +25,7 @@ public class VoiceReader {
 
     private static VoiceReader instance;
     private final Context context;
+    private final OfflineVoice offline;
     private TextToSpeech tts;
     private volatile boolean initDone = false;
     private volatile boolean ready = false;
@@ -41,15 +45,16 @@ public class VoiceReader {
 
     private VoiceReader(Context context) {
         this.context = context;
+        this.offline = new OfflineVoice(context);
         try {
             tts = new TextToSpeech(context, status -> {
                 initDone = true;
                 if (status != TextToSpeech.SUCCESS) {
                     ready = false;
                     problem = "Este aparelho não tem um motor de voz "
-                            + "funcionando, então não consigo ler o chat "
-                            + "em voz alta aqui. Use o chat por texto na "
-                            + "tela.";
+                            + "funcionando. Toque em Baixar as vozes do "
+                            + "aplicativo (cerca de 132 MB, uma vez só) "
+                            + "para eu ler o chat em voz alta.";
                     flushPending();
                     return;
                 }
@@ -67,9 +72,10 @@ public class VoiceReader {
         } catch (Exception e) {
             initDone = true;
             ready = false;
-            problem = "Este aparelho não tem um motor de voz utilizável, "
-                    + "então não consigo ler o chat em voz alta aqui. "
-                    + "Use o chat por texto na tela.";
+            problem = "Este aparelho não tem um motor de voz utilizável. "
+                    + "Toque em Baixar as vozes do aplicativo (cerca de "
+                    + "132 MB, uma vez só) para eu ler o chat em voz "
+                    + "alta.";
         }
     }
 
@@ -80,9 +86,10 @@ public class VoiceReader {
             List<Voice> voices = new ArrayList<>();
             if (tts.getVoices() != null) voices.addAll(tts.getVoices());
             if (voices.isEmpty()) {
-                problem = "Não encontrei nenhuma voz instalada neste "
-                        + "aparelho, então não consigo ler o chat em voz "
-                        + "alta aqui. Use o chat por texto na tela.";
+                problem = "Não encontrei nenhuma voz do sistema neste "
+                        + "aparelho. Toque em Baixar as vozes do "
+                        + "aplicativo (cerca de 132 MB, uma vez só) para "
+                        + "eu ler o chat em voz alta.";
                 return false;
             }
             Voice chosen = pickVoice(voices);
@@ -171,8 +178,11 @@ public class VoiceReader {
 
     public void setEnabled(boolean value) {
         enabled = value;
-        if (!value && tts != null) {
-            try { tts.stop(); } catch (Exception ignored) { }
+        if (!value) {
+            offline.stop();
+            if (tts != null) {
+                try { tts.stop(); } catch (Exception ignored) { }
+            }
         }
     }
 
@@ -188,6 +198,17 @@ public class VoiceReader {
 
     public String gender() {
         return gender;
+    }
+
+    // Vozes proprias do aplicativo ja baixadas neste aparelho?
+    public boolean offlineInstalled() {
+        return offline.isInstalled();
+    }
+
+    // Baixa as vozes proprias (uma vez, cerca de 132 MB) com progresso.
+    public void ensureVoices(StatusCallback callback) {
+        offline.ensureDownloaded(callback == null ? null
+                : callback::onStatus);
     }
 
     // Nomes das vozes instaladas (para diagnostico).
@@ -213,6 +234,10 @@ public class VoiceReader {
         String clean = text.replaceAll("https?://\\S+", "link");
         if (clean.length() > 180) clean = clean.substring(0, 180);
         String spoken = user + " disse: " + clean;
+        if (offline.isInstalled()) {
+            offline.speak(spoken, "masculina".equals(gender), null);
+            return;
+        }
         if (!initDone) {
             synchronized (pendingChat) {
                 if (pendingChat.size() < 5) pendingChat.add(spoken);
@@ -227,6 +252,32 @@ public class VoiceReader {
     }
 
     public void testVoice(StatusCallback callback) {
+        String text = "Olá, Pedro. Eu sou a voz "
+                + ("masculina".equals(gender) ? "masculina" : "feminina")
+                + " e vou ler as mensagens do seu chat durante a live.";
+        if (offline.isInstalled()) {
+            offline.speak(text, "masculina".equals(gender),
+                    callback == null ? null : callback::onStatus);
+            return;
+        }
+        // Sem as vozes proprias ainda: baixa (uma vez) e fala em seguida.
+        // O TTS do sistema, se existir, e so alternativa enquanto isso.
+        offline.ensureDownloaded(message -> {
+            if (callback != null) callback.onStatus(message);
+            if (offline.isInstalled()) {
+                offline.speak(text, "masculina".equals(gender), null);
+            }
+        });
+        if (callback != null && !offline.isDownloading()) {
+            callback.onStatus("Preparando as vozes do aplicativo...");
+        }
+        if (ready) {
+            speakNow(text, callback);
+        }
+        return;
+    }
+
+    private void testVoiceSystem(StatusCallback callback) {
         String text = "Olá, Pedro. Eu sou a voz "
                 + ("masculina".equals(gender) ? "masculina" : "feminina")
                 + " e vou ler as mensagens do seu chat durante a live.";

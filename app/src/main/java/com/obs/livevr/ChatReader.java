@@ -17,7 +17,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 // Leitura de chat da live, só leitura:
 // - Twitch: IRC anônimo, sem login, com reconexão automática.
-// - YouTube: liveChatMessages.list com o token da conta logada, polling
+// - YouTube: liveChat/messages (liveChatMessages.list) com o token da
+//   conta logada, polling
 //   contínuo durante toda a live, sem descartar mensagens novas (nem as
 //   do próprio canal) e com aviso em português quando algo falha.
 // As mensagens vão para os mesmos ouvintes (tela principal e painel
@@ -189,7 +190,7 @@ public class ChatReader {
                 // chat quando o token de acesso vence.
                 String token = auth.accessTokenBlocking();
                 String url = "https://youtube.googleapis.com/youtube/v3/"
-                        + "liveChatMessages?part=snippet,authorDetails"
+                        + "liveChat/messages?part=snippet,authorDetails"
                         + "&liveChatId="
                         + URLEncoder.encode(liveChatId, "UTF-8")
                         + "&maxResults=200"
