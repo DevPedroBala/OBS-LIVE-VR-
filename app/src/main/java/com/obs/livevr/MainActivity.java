@@ -56,6 +56,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private Button btLogin;
     private Button btLoginCode;
     private Button btLogout;
+    private Button btHomeLogout;
     private TextView tvAccount;
     private EditText etTitle;
     private EditText etDescription;
@@ -269,6 +270,12 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         btHomeLogin = button("Entrar com minha conta do YouTube");
         btHomeLogin.setOnClickListener(v -> onLoginClicked());
         hero.addView(btHomeLogin);
+        // Sair também no Início, logo abaixo da conta conectada,
+        // para não precisar procurar na página Conta.
+        btHomeLogout = button("Sair da conta");
+        styleLogout(btHomeLogout);
+        btHomeLogout.setOnClickListener(v -> confirmLogout());
+        hero.addView(btHomeLogout);
         Button btHomeLive = button("▶  FAZER LIVE");
         stylePrimary(btHomeLive);
         btHomeLive.setTextSize(28);
@@ -321,6 +328,17 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         ytAccountSection = ytSection;
         accountCard.addView(ytSection);
 
+        // Conta conectada e Sair no topo do cartão, bem visíveis:
+        // antes o Sair ficava no fim, depois de todos os botões de
+        // entrar, e o Pedro não achou.
+        tvAccount = label("", 15, Color.rgb(140, 255, 170));
+        tvAccount.setTextSize(17);
+        ytSection.addView(tvAccount);
+        btLogout = button("Sair da conta");
+        styleLogout(btLogout);
+        btLogout.setOnClickListener(v -> confirmLogout());
+        ytSection.addView(btLogout);
+
         btLogin = button("Entrar com minha conta do YouTube");
         btLogin.setOnClickListener(v -> onLoginClicked());
         // Reserva escondida: segurar o botão abre a credencial manual.
@@ -345,17 +363,6 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         Button btPrivacy = button("Política de privacidade");
         btPrivacy.setOnClickListener(v -> openPrivacyPolicy());
         ytSection.addView(btPrivacy);
-        tvAccount = label("", 15, Color.rgb(140, 255, 170));
-        tvAccount.setTextSize(17);
-        ytSection.addView(tvAccount);
-        btLogout = button("Sair da conta do YouTube");
-        btLogout.setOnClickListener(v -> {
-            ytAuth.logout();
-            refreshAccount();
-            Toast.makeText(this, "Você saiu da conta do YouTube.",
-                    Toast.LENGTH_LONG).show();
-        });
-        ytSection.addView(btLogout);
 
         LinearLayout twitchSection = new LinearLayout(this);
         twitchSection.setOrientation(LinearLayout.VERTICAL);
@@ -943,6 +950,61 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     ? "Entrar com outra conta do YouTube"
                     : "Entrar com minha conta do YouTube");
         }
+        if (btHomeLogout != null) {
+            btHomeLogout.setVisibility(logged
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+    }
+
+    // Sair da conta: confirma antes (para não sair sem querer com o
+    // controle) e bloqueia durante a live, para não derrubar a
+    // transmissão. Limpa só os tokens/conta salva; título, descrição,
+    // capa e configurações de chat continuam como estão.
+    private void confirmLogout() {
+        if (!ytAuth.isLoggedIn()) return;
+        if (LiveService.streaming || creatingBroadcast) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Você está ao vivo")
+                    .setMessage("Para sair da conta, encerre a live "
+                            + "primeiro na página Fazer live. Assim a "
+                            + "transmissão não cai sem aviso.")
+                    .setPositiveButton("Entendi", null)
+                    .show();
+            return;
+        }
+        String name = ytAuth.channelName();
+        new AlertDialog.Builder(this)
+                .setTitle("Sair da conta?")
+                .setMessage("Você vai desconectar"
+                        + (name.isEmpty() ? " a conta do YouTube"
+                                : " a conta " + name)
+                        + " deste Quest. Para fazer live de novo, é só "
+                        + "entrar outra vez. O nome, a descrição e a capa "
+                        + "da live continuam salvos.")
+                .setPositiveButton("Sim, sair", (d, w) -> {
+                    ytAuth.logout();
+                    refreshAccount();
+                    Toast.makeText(this,
+                            "Você saiu da conta do YouTube.",
+                            Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton("Não", null)
+                .show();
+    }
+
+    // Visual do botão Sair: vermelho escuro com borda vermelha,
+    // diferente dos botões azuis de entrar, foco amarelo do controle.
+    private void styleLogout(Button button) {
+        button.setTextSize(20);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setMinHeight(96);
+        button.setBackground(rounded(Color.rgb(70, 14, 24),
+                Color.rgb(255, 90, 110), 24, 3));
+        button.setOnFocusChangeListener((v, hasFocus) ->
+                v.setBackground(rounded(Color.rgb(70, 14, 24),
+                        hasFocus ? Color.rgb(255, 214, 90)
+                                : Color.rgb(255, 90, 110),
+                        24, hasFocus ? 6 : 3)));
     }
 
     private boolean useYouTubeAccount() {
