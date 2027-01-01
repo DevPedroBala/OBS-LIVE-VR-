@@ -34,7 +34,7 @@ public class VoiceReader {
     private String gender = "feminina";
     private String pendingTest = null;
     private StatusCallback pendingTestCallback;
-    private final List<String> pendingChat = new ArrayList<>();
+    private final List<String[]> pendingChat = new ArrayList<>();
 
     public static synchronized VoiceReader get(Context context) {
         if (instance == null) {
@@ -157,7 +157,7 @@ public class VoiceReader {
             // Tom bem diferente, para masculina/feminina se distinguirem
             // mesmo quando o Quest so tem uma voz em portugues.
             tts.setPitch("masculina".equals(gender) ? 0.72f : 1.28f);
-            tts.setSpeechRate(1.0f);
+            tts.setSpeechRate(0.92f);
         } catch (Exception ignored) {
         }
     }
@@ -171,13 +171,18 @@ public class VoiceReader {
             speakNow(text, callback);
         }
         synchronized (pendingChat) {
-            for (String text : pendingChat) speakNow(text, null);
+            for (String[] item : pendingChat) {
+                speakChatSystem(item[0], item[1]);
+            }
             pendingChat.clear();
         }
     }
 
     public void setEnabled(boolean value) {
         enabled = value;
+        // Aquece a voz offline já ao ligar o modo voz, para a primeira
+        // mensagem não esperar o modelo carregar.
+        if (value) offline.warmUp();
         if (!value) {
             offline.stop();
             if (tts != null) {
@@ -231,20 +236,41 @@ public class VoiceReader {
 
     public void speakChat(String user, String text) {
         if (!enabled) return;
-        String clean = text.replaceAll("https?://\\S+", "link");
-        if (clean.length() > 180) clean = clean.substring(0, 180);
-        String spoken = user + " disse: " + clean;
+        // Sem cortar a mensagem: ela é quebrada em pedaços curtos e
+        // falada inteira, com pausa depois do nome.
         if (offline.isInstalled()) {
-            offline.speak(spoken, "masculina".equals(gender), null);
+            offline.speakChat(user, text, "masculina".equals(gender));
             return;
         }
         if (!initDone) {
             synchronized (pendingChat) {
-                if (pendingChat.size() < 5) pendingChat.add(spoken);
+                if (pendingChat.size() < 5) {
+                    pendingChat.add(new String[]{user, text});
+                }
             }
             return;
         }
-        speakNow(spoken, null);
+        speakChatSystem(user, text);
+    }
+
+    // Alternativa com o TTS do sistema, no mesmo formato: nome +
+    // "falou", pausa de cerca de 1 segundo, mensagem em pedaços.
+    private void speakChatSystem(String user, String text) {
+        if (!ready || tts == null) return;
+        try {
+            applyPitch();
+            String id = "obs-" + System.currentTimeMillis();
+            tts.speak(OfflineVoice.cleanName(user) + " falou.",
+                    TextToSpeech.QUEUE_ADD, null, id + "-nome");
+            tts.playSilentUtterance(900, TextToSpeech.QUEUE_ADD,
+                    id + "-pausa");
+            int i = 0;
+            for (String chunk : OfflineVoice.splitChunks(text)) {
+                tts.speak(chunk, TextToSpeech.QUEUE_ADD, null,
+                        id + "-" + (i++));
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     public void testVoice() {
