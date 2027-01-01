@@ -15,8 +15,27 @@ if (b64File.exists()) {
     repoKeystore.bytes = b64File.text.replaceAll('\\s', '').decodeBase64()
 }
 
+// Icone do aplicativo: a logo escolhida fica no repositorio em base64
+// (app/src/main/assets/logo.png.b64, o mesmo arquivo que o app mostra
+// dentro dele) e e decodificada aqui para o mipmap do launcher.
+def logoResDir = file("$buildDir/generated/logo-res")
+tasks.register('decodeLogoIcon') {
+    def b64 = file('src/main/assets/logo.png.b64')
+    inputs.file(b64)
+    outputs.dir(logoResDir)
+    doLast {
+        def dir = new File(logoResDir, 'mipmap-xxxhdpi')
+        dir.mkdirs()
+        def bytes = b64.text.replaceAll('\\s', '').decodeBase64()
+        new File(dir, 'ic_launcher.png').bytes = bytes
+        new File(dir, 'ic_launcher_round.png').bytes = bytes
+    }
+}
+tasks.named('preBuild') { dependsOn('decodeLogoIcon') }
+
 android {
     namespace 'com.obs.livevr'
+    sourceSets { main { res.srcDirs += logoResDir } }
     compileSdk 35
     defaultConfig {
         applicationId 'com.obs.livevr'
