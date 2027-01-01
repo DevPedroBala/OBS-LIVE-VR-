@@ -125,10 +125,23 @@ public class LiveService extends Service implements ConnectChecker {
             }
             stream.changeVideoSource(new ScreenSource(getApplicationContext(), projection));
             String audio = intent.getStringExtra("audio_mode");
+            // Captura interna (RootEncoder/AudioPlaybackCapture): pede
+            // todos os usos que a plataforma permite capturar (jogo,
+            // mídia e desconhecido). Voz de comunicação (chat de voz/
+            // ligação de outro app) o Android/Meta exclui da captura
+            // por privacidade: nenhum app de live consegue pegá-la
+            // direto, nem pedindo esse uso.
             if ("jogo".equals(audio)) {
                 stream.changeAudioSource(new InternalAudioSource(projection, null));
             } else if ("microfone".equals(audio)) {
                 stream.changeAudioSource(new MicrophoneSource());
+            } else if ("experimental".equals(audio)) {
+                // Experimental: jogo + microfone sem cancelamento
+                // (UNPROCESSED), para o microfone tentar captar dos
+                // alto-falantes a voz das outras pessoas. Pode dar
+                // eco/feedback e duplicar o som do jogo; por isso é
+                // opção separada e rotulada, nunca o padrão.
+                stream.changeAudioSource(new MixAudioSource(projection, null, MediaRecorder.AudioSource.UNPROCESSED));
             } else {
                 // Padrão: áudio do jogo + microfone juntos.
                 stream.changeAudioSource(new MixAudioSource(projection, null, MediaRecorder.AudioSource.DEFAULT));

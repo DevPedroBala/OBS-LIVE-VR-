@@ -12,11 +12,34 @@ YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
   O token fica salvo só no aparelho.
 - Chave de transmissão manual continua como alternativa (salva só no
   aparelho, nunca no GitHub).
-- Áudio do jogo + microfone misturados (ou só um dos dois).
+- Áudio do jogo + microfone misturados (ou só um dos dois). A voz das
+  outras pessoas no chat de voz/ligação de outro app não sai na live:
+  é limitação da Meta/Android, que exclui a voz de comunicação da
+  captura de áudio de outros apps (acontece em todos os apps de
+  live/gravação). O modo **Vozes (experimental)** tenta captar essa voz
+  pelos alto-falantes do Quest com o microfone sem cancelamento — pode
+  dar eco, teste numa live curta com volume moderado. Outro teste
+  prático: live com fone/adaptador de áudio USB-C ligado (no Quest 3S,
+  que não tem porta 3,5 mm), que em alguns Quest faz a voz remota
+  voltar nas gravações.
 - Chat da live com escolha exclusiva nas configurações: texto na tela OU
   voz de IA lendo as mensagens (voz masculina ou feminina), nunca os dois
-  ao mesmo tempo. Vale para Twitch e para o YouTube (chat da live criada
-  pela conta, que já nasce com o chat ativado; se os comentários estiverem desativados no YouTube, o app avisa em português). A voz usa a melhor voz instalada no Quest e diferencia masculina/feminina pela voz ou pelo tom; se o aparelho não tiver voz utilizável, o app avisa em vez de ficar em silêncio.
+  ao mesmo tempo. No modo texto, cada mensagem nova chega como aviso na
+  tela e notificação do sistema com nome + mensagem (sem voz); no modo
+  voz, fala e não mostra aviso de texto. O painel **Ver chat** dentro do
+  app mostra as mensagens rolando (nome + mensagem, mais recentes
+  embaixo) nos dois modos, e o botão **Chat flutuante** abre um painel
+  pequeno em janela separada para posicionar ao lado do jogo com os
+  controles do Quest (só mostra mensagens, sem capturar os controles;
+  dentro de jogo imersivo VR quem decide se o painel continua visível é
+  o Horizon OS). Vale para Twitch e para o YouTube (chat da live criada
+  pela conta, que já nasce com o chat ativado, leitura contínua durante
+  toda a live sem descartar mensagens novas, nem as do próprio canal; se
+  os comentários estiverem desativados ou der erro de limite/permissão,
+  o app avisa em português no cartão de chat em vez de ficar em
+  silêncio). A voz usa a melhor voz instalada no Quest e diferencia
+  masculina/feminina pela voz ou pelo tom; se o aparelho não tiver voz
+  utilizável, o app avisa em vez de ficar em silêncio.
 - Replay buffer igual PS5/Xbox: gravação contínua em segundo plano,
   salvar os últimos 30 segundos, 1 minuto ou 3 minutos na galeria,
   mesmo sem estar em live.

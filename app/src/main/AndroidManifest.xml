@@ -26,6 +26,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Painel pequeno só com o chat, em janela separada do painel
+             principal, para deixar ao lado do jogo no Quest. -->
+        <activity android:name=".ChatActivity" android:exported="false"
+            android:resizeableActivity="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.obs.livevr.chat"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout">
+            <layout android:defaultWidth="720dp"
+                android:defaultHeight="540dp"
+                android:minWidth="420dp"
+                android:minHeight="300dp" />
+        </activity>
         <service android:name=".LiveService"
             android:foregroundServiceType="mediaProjection|microphone"
             android:exported="false" />

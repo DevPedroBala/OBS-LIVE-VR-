@@ -63,7 +63,15 @@ public class YouTubeLive {
         return id.isEmpty() ? "" : "https://www.youtube.com/watch?v=" + id;
     }
 
+    // Só devolve o chat se ele for da live atual: nunca reutiliza o
+    // chat de uma live anterior.
     public String currentLiveChatId() {
+        String broadcastId = currentBroadcastId();
+        if (broadcastId.isEmpty()
+                || !broadcastId.equals(prefs.getString(
+                "yt_live_chat_broadcast_id", ""))) {
+            return "";
+        }
         return prefs.getString("yt_live_chat_id", "");
     }
 
@@ -152,6 +160,7 @@ public class YouTubeLive {
                         .putString("yt_last_broadcast_id", broadcastId)
                         .putString("yt_stream_id", streamId)
                         .putString("yt_live_chat_id", liveChatId)
+                        .putString("yt_live_chat_broadcast_id", broadcastId)
                         .apply();
                 String url = address.endsWith("/")
                         ? address + streamName
@@ -291,6 +300,7 @@ public class YouTubeLive {
         }
         cancelWatch();
         prefs.edit().remove("yt_broadcast_id").remove("yt_live_chat_id")
+                .remove("yt_live_chat_broadcast_id")
                 .remove("yt_stream_id")
                 .apply();
         if (broadcastId.isEmpty() || !auth.isLoggedIn()) return;
@@ -345,7 +355,8 @@ public class YouTubeLive {
     }
 
     // O liveChatId muitas vezes so aparece depois que a live entra no ar.
-    // Procura por ate ~1 minuto; se nao vier, o chat/comentarios estao
+    // Procura por ate ~2 minutos (e quem chamou tenta de novo quando a
+    // live entra no ar); se nao vier, o chat/comentarios estao
     // desativados no canal/live e quem chamou avisa a pessoa.
     public interface ChatIdCallback {
         void onChatId(String liveChatId);
@@ -363,7 +374,7 @@ public class YouTubeLive {
             return;
         }
         Thread thread = new Thread(() -> {
-            long deadline = System.currentTimeMillis() + 60 * 1000L;
+            long deadline = System.currentTimeMillis() + 120 * 1000L;
             while (System.currentTimeMillis() < deadline) {
                 try {
                     String token = auth.accessTokenBlocking();
@@ -378,6 +389,8 @@ public class YouTubeLive {
                                 : snippet.optString("liveChatId", "");
                         if (!chatId.isEmpty()) {
                             prefs.edit().putString("yt_live_chat_id", chatId)
+                                    .putString("yt_live_chat_broadcast_id",
+                                            broadcastId)
                                     .apply();
                             callback.onChatId(chatId);
                             return;

@@ -3,6 +3,10 @@ package com.obs.livevr;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -43,6 +47,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private static final int REQ_CAPTURE_BUFFER = 1002;
     private static final int REQ_MIC = 1003;
     private static final int REQ_PICK_IMAGE = 1004;
+    private static final int REQ_NOTIFICATIONS = 1005;
+    private static final String CHAT_CHANNEL = "chat_live";
 
     private SharedPreferences prefs;
     private UpdateChecker updater;
@@ -77,6 +83,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private RadioButton rbAudioMix;
     private RadioButton rbAudioMic;
     private RadioButton rbAudioGame;
+    private RadioButton rbAudioExperimental;
     private EditText etKey;
     private EditText etChannel;
     private EditText etTwitchKey;
@@ -96,6 +103,13 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private TextView tvStatus;
     private TextView tvBuffer;
     private TextView tvChat;
+    private Button btViewChat;
+    private android.view.View chatPanel;
+    private ScrollView chatScroll;
+    private TextView tvChatMessages;
+    private boolean chatPanelVisible = true;
+    private boolean askedNotifications;
+    private int chatNotificationId = 2000;
     private final StringBuilder chatLog = new StringBuilder();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -388,14 +402,28 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbAudioMix = radio("Jogo + microfone");
         rbAudioMic = radio("Só microfone");
         rbAudioGame = radio("Só jogo");
+        rbAudioExperimental = radio("Vozes (experimental)");
         audio.addView(rbAudioMix);
         audio.addView(rbAudioMic);
         audio.addView(rbAudioGame);
+        audio.addView(rbAudioExperimental);
         String audioMode = prefs.getString("audio_mode", "mix");
         rbAudioMix.setChecked("mix".equals(audioMode));
         rbAudioMic.setChecked("microfone".equals(audioMode));
         rbAudioGame.setChecked("jogo".equals(audioMode));
+        rbAudioExperimental.setChecked("experimental".equals(audioMode));
         startCard.addView(audio);
+        startCard.addView(label("Voz das outras pessoas: a Meta/Android "
+                + "não deixa capturar a voz de ligação/chat de voz de "
+                + "outros apps (limitação da plataforma, acontece em "
+                + "todos os apps de live/gravação). O modo experimental "
+                + "tenta captar essa voz pelos alto-falantes do Quest, "
+                + "com o microfone sem cancelamento: pode dar eco, então "
+                + "teste numa live curta com o volume moderado e volte "
+                + "para Jogo + microfone se ecoar. Outro teste: live com "
+                + "fone/adaptador de áudio USB-C ligado, que em alguns "
+                + "Quest faz a voz das outras pessoas voltar na gravação.",
+                14, Color.rgb(255, 214, 90)));
 
         btStart = button("▶  INICIAR LIVE");
         stylePrimary(btStart);
@@ -409,6 +437,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             svc.setAction("STOP");
             startService(svc);
             ChatReader.get().stop();
+            ChatReader.get().clearHistory();
+            chatLog.setLength(0);
+            if (tvChatMessages != null) {
+                tvChatMessages.setText("Ainda sem mensagens.");
+            }
             ytLive.completeBroadcast();
             tvYouTubeStatus.setText("Live encerrada.");
             refreshLiveLink();
@@ -493,10 +526,50 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         btChat = button("Conectar no chat da Twitch");
         btChat.setOnClickListener(v -> connectChat());
         chatCard.addView(btChat);
+
+        // Ver chat dentro do app (nos dois modos, texto ou voz) e o
+        // painel flutuante pequeno para deixar ao lado do jogo.
+        LinearLayout chatButtons = new LinearLayout(this);
+        chatButtons.setOrientation(LinearLayout.HORIZONTAL);
+        btViewChat = button("👁  Esconder chat");
+        btViewChat.setOnClickListener(v -> toggleChatPanel());
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        half.setMargins(0, 8, 8, 8);
+        btViewChat.setLayoutParams(half);
+        chatButtons.addView(btViewChat);
+        Button btFloatingChat = button("💬  Chat flutuante");
+        btFloatingChat.setOnClickListener(v -> openFloatingChat());
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        half2.setMargins(8, 8, 0, 8);
+        btFloatingChat.setLayoutParams(half2);
+        chatButtons.addView(btFloatingChat);
+        chatCard.addView(chatButtons);
+
         tvChat = label("Chat: ainda não conectado. Na Twitch, toque no botão "
                 + "acima; no YouTube com a conta logada, o chat conecta "
-                + "sozinho quando a live começa.", 15, Color.LTGRAY);
+                + "sozinho quando a live começa.", 15,
+                Color.rgb(255, 214, 90));
         chatCard.addView(tvChat);
+
+        chatPanel = new LinearLayout(this);
+        ((LinearLayout) chatPanel).setOrientation(LinearLayout.VERTICAL);
+        ((LinearLayout) chatPanel).setPadding(24, 16, 24, 16);
+        chatPanel.setBackground(rounded(Color.rgb(13, 22, 36),
+                Color.rgb(52, 92, 122), 24, 2));
+        TextView chatPanelTitle = label("Mensagens do chat (mais recentes "
+                + "embaixo):", 15, Color.rgb(120, 225, 255));
+        ((LinearLayout) chatPanel).addView(chatPanelTitle);
+        tvChatMessages = label("Ainda sem mensagens. Quando alguém "
+                + "escrever no chat da live, aparece aqui.", 18, Color.WHITE);
+        tvChatMessages.setLineSpacing(6, 1.15f);
+        chatScroll = new ScrollView(this);
+        chatScroll.addView(tvChatMessages);
+        ((LinearLayout) chatPanel).addView(chatScroll,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 430));
+        chatCard.addView(chatPanel);
 
         root.addView(chatCard);
 
@@ -511,7 +584,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 rbPrivacyUnlisted, rbPrivacyPrivate},
                 Color.rgb(16, 92, 112), Color.rgb(70, 180, 205));
         styleOptionGroup(new RadioButton[]{rbAudioMix, rbAudioMic,
-                rbAudioGame}, Color.rgb(16, 92, 112),
+                rbAudioGame, rbAudioExperimental}, Color.rgb(16, 92, 112),
                 Color.rgb(70, 180, 205));
         styleOptionGroup(new RadioButton[]{rbChatText, rbChatVoice},
                 Color.rgb(16, 92, 112), Color.rgb(70, 180, 205));
@@ -779,15 +852,83 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             // na tela, mesmo antes de selecionar o modo voz.
             voiceOptions.setVisibility(android.view.View.VISIBLE);
         }
-        if (tvChat != null) {
-            tvChat.setText(chatLog.length() > 0 ? chatLog.toString()
-                    : voice
+        if (tvChat != null && !ChatReader.get().isRunning()
+                && chatLog.length() == 0) {
+            tvChat.setText(voice
                     ? "Chat por voz: as mensagens serão lidas em voz alta "
-                    + "(não aparecem escritas). Escolha masculina ou "
-                    + "feminina abaixo e toque em Ouvir a voz escolhida."
-                    : "Chat por texto: as mensagens aparecem aqui na tela "
-                    + "(sem voz).");
+                    + "(sem aviso de texto). O painel Ver chat abaixo "
+                    + "mostra as mensagens quando você abrir. Escolha "
+                    + "masculina ou feminina e toque em Ouvir a voz "
+                    + "escolhida."
+                    : "Chat por texto: cada mensagem nova chega como "
+                    + "aviso na tela com nome + mensagem (sem voz) e "
+                    + "fica no painel Ver chat abaixo.");
         }
+        if (!voice) requestChatNotifications();
+    }
+
+    // No modo texto, cada mensagem vira notificação do sistema (além do
+    // aviso na tela e do painel). Pede a permissão uma vez por abertura.
+    private void requestChatNotifications() {
+        createChatChannel();
+        if (askedNotifications) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            askedNotifications = true;
+            requestPermissions(new String[]{
+                    Manifest.permission.POST_NOTIFICATIONS},
+                    REQ_NOTIFICATIONS);
+        }
+    }
+
+    private void createChatChannel() {
+        NotificationManager nm =
+                getSystemService(NotificationManager.class);
+        if (nm != null && nm.getNotificationChannel(CHAT_CHANNEL) == null) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHAT_CHANNEL, "Mensagens do chat da live",
+                    NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("Aviso com nome e mensagem quando "
+                    + "alguém escreve no chat da live (modo texto).");
+            nm.createNotificationChannel(channel);
+        }
+    }
+
+    private void toggleChatPanel() {
+        chatPanelVisible = !chatPanelVisible;
+        if (chatPanel != null) {
+            chatPanel.setVisibility(chatPanelVisible
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+        if (btViewChat != null) {
+            btViewChat.setText(chatPanelVisible
+                    ? "👁  Esconder chat" : "👁  Ver chat");
+        }
+        if (chatPanelVisible) scrollChatToBottom();
+    }
+
+    // Painel pequeno em janela separada do Horizon OS, para posicionar
+    // ao lado do jogo. Só mostra mensagens: não captura os controles.
+    private void openFloatingChat() {
+        Intent intent = new Intent(this, ChatActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+        try {
+            startActivity(intent);
+            Toast.makeText(this, "Chat flutuante aberto: arraste o "
+                    + "painel para o canto da visão e ajuste o tamanho "
+                    + "com os controles do Quest.", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Não consegui abrir o chat flutuante "
+                    + "neste aparelho. Use o painel Ver chat aqui dentro "
+                    + "do app.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void scrollChatToBottom() {
+        if (chatScroll == null) return;
+        chatScroll.post(() -> chatScroll.fullScroll(ScrollView.FOCUS_DOWN));
     }
 
     private void applyVoiceGender() {
@@ -827,6 +968,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     private String audioMode() {
+        if (rbAudioExperimental.isChecked()) return "experimental";
         if (rbAudioMic.isChecked()) return "microfone";
         if (rbAudioGame.isChecked()) return "jogo";
         return "mix";
@@ -975,6 +1117,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 if (live) {
                     Toast.makeText(MainActivity.this, message,
                             Toast.LENGTH_LONG).show();
+                    // Live no ar de verdade: se o chat ainda não conectou
+                    // (o liveChatId pode só aparecer agora), tenta de novo.
+                    if (!ChatReader.get().isRunning()) {
+                        connectYouTubeChat();
+                    }
                 }
             }));
             scheduleAutoThumbnail();
@@ -994,25 +1141,68 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
     @Override
     public void onMessage(String user, String text) {
-        if (chatVoiceMode()) {
-            // Modo voz: só lê em voz alta, não mostra o texto.
-            VoiceReader.get(this).speakChat(user, text);
-            return;
-        }
-        // Modo texto: só mostra na tela, não lê em voz alta.
+        // O painel Ver chat recebe sempre (nos dois modos). O aviso
+        // automático é exclusivo: texto OU voz, nunca os dois.
+        boolean voice = "voz".equals(prefs.getString("chat_mode", "texto"));
         runOnUiThread(() -> {
             chatLog.append(user).append(": ").append(text).append("\n");
-            if (chatLog.length() > 3000) {
-                chatLog.delete(0, chatLog.length() - 3000);
+            if (chatLog.length() > 6000) {
+                chatLog.delete(0, chatLog.length() - 6000);
             }
-            tvChat.setText(chatLog.toString());
+            if (tvChatMessages != null) {
+                tvChatMessages.setText(chatLog.toString());
+            }
+            scrollChatToBottom();
         });
+        if (voice) {
+            // Modo voz: fala, sem notificação/aviso de texto.
+            VoiceReader.get(this).speakChat(user, text);
+        } else {
+            // Modo texto: aviso visível nome + mensagem, sem falar.
+            showChatTextNotice(user, text);
+        }
+    }
+
+    // Aviso de texto de cada mensagem nova: notificação do sistema do
+    // Quest (quando a permissão foi dada) + aviso na tela. Só no modo
+    // texto; no modo voz quem avisa é a voz.
+    private void showChatTextNotice(String user, String text) {
+        runOnUiThread(() -> Toast.makeText(getApplicationContext(),
+                "💬 " + user + ": " + text, Toast.LENGTH_LONG).show());
+        try {
+            createChatChannel();
+            NotificationManager nm =
+                    getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            Intent open = new Intent(this, ChatActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                    | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+            PendingIntent pending = PendingIntent.getActivity(this, 0, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                            | PendingIntent.FLAG_IMMUTABLE);
+            Notification notification = new Notification.Builder(
+                    this, CHAT_CHANNEL)
+                    .setSmallIcon(android.R.drawable.sym_action_chat)
+                    .setContentTitle("💬 " + user)
+                    .setContentText(text)
+                    .setStyle(new Notification.BigTextStyle()
+                            .bigText(user + ": " + text))
+                    .setContentIntent(pending)
+                    .setAutoCancel(true)
+                    .build();
+            nm.notify(chatNotificationId++, notification);
+        } catch (Exception ignored) {
+            // Sem permissão de notificação, o aviso na tela e o painel
+            // Ver chat continuam funcionando.
+        }
     }
 
     @Override
     public void onChatStatus(String text) {
-        runOnUiThread(() -> tvChat.setText(chatVoiceMode() ? text
-                : text + "\n" + chatLog));
+        runOnUiThread(() -> {
+            if (tvChat != null) tvChat.setText(text);
+        });
     }
 
     @Override
@@ -1155,7 +1345,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     ? "▶  INICIAR LIVE NO YOUTUBE"
                     : "▶  INICIAR LIVE NA TWITCH");
         }
-        if (tvChat != null && chatLog.length() == 0) {
+        if (tvChat != null && chatLog.length() == 0
+                && !ChatReader.get().isRunning()) {
             tvChat.setText(youtube
                     ? "Chat do YouTube: conecta sozinho quando a live "
                     + "começa (com a conta logada)."
