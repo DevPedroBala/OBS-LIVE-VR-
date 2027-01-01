@@ -6,11 +6,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Janelinha opcional do aviso de chat (desligada por padrao:
-         no Horizon OS ela escurece a tela). O caminho principal e a
-         notificacao de sistema; sem esta permissao o app funciona
-         igual, so sem a janelinha extra. -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application android:label="OBS Live VR"

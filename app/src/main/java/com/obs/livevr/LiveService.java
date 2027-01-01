@@ -77,7 +77,7 @@ public class LiveService extends Service implements ConnectChecker {
         instance = this;
         // Aviso de chat (modo texto) sai daqui tambem, mesmo com a
         // tela principal em segundo plano e o Pedro dentro do jogo:
-        // notificacao de sistema por cima do jogo + overlay reforco.
+        // so a notificacao de sistema do Quest, sem escurecer nada.
         ChatNoticeManager.get(this).init();
         stream = new GenericStream(getBaseContext(), this,
                 new NoVideoSource(), new MicrophoneSource());
