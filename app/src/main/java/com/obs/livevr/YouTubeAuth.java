@@ -1,8 +1,6 @@
 package com.obs.livevr;
 
 import android.content.Context;
-import android.net.Uri;
-import android.util.Base64;
 import android.content.SharedPreferences;
 
 import org.json.JSONObject;
@@ -15,8 +13,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -70,113 +66,6 @@ public class YouTubeAuth {
 
     public boolean hasCredential() {
         return !clientId().isEmpty() && !clientSecret().isEmpty();
-    }
-
-    // ---------- credencial Android (login direto pelo navegador) ----------
-    // Cliente OAuth do tipo Android: nao tem segredo, usa PKCE. O ID fica
-    // salvo so no aparelho, colado na tela de login.
-    public static final String BROWSER_REDIRECT =
-            "com.obs.livevr:/oauth2redirect";
-
-    public String androidClientId() {
-        return prefs.getString("google_android_client_id", "").trim();
-    }
-
-    public boolean hasAndroidCredential() {
-        return !androidClientId().isEmpty();
-    }
-
-    public void saveAndroidClientId(String clientId) {
-        prefs.edit().putString("google_android_client_id",
-                clientId.trim()).apply();
-    }
-
-    // Monta o endereco de login do Google para abrir no navegador do
-    // Quest: a pessoa toca na conta dela e volta para o app.
-    public String browserLoginUrl() throws Exception {
-        String verifier = randomToken(64);
-        String state = randomToken(24);
-        prefs.edit().putString("yt_pkce_verifier", verifier)
-                .putString("yt_oauth_state", state).apply();
-        byte[] digest = MessageDigest.getInstance("SHA-256")
-                .digest(verifier.getBytes(StandardCharsets.UTF_8));
-        String challenge = Base64.encodeToString(digest,
-                Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-        return "https://accounts.google.com/o/oauth2/v2/auth"
-                + "?client_id=" + URLEncoder.encode(androidClientId(), "UTF-8")
-                + "&redirect_uri="
-                + URLEncoder.encode(BROWSER_REDIRECT, "UTF-8")
-                + "&response_type=code"
-                + "&scope=" + URLEncoder.encode(GoogleConfig.SCOPE, "UTF-8")
-                + "&code_challenge=" + challenge
-                + "&code_challenge_method=S256"
-                + "&state=" + state
-                + "&access_type=offline"
-                + "&prompt=select_account%20consent";
-    }
-
-    private String randomToken(int bytes) {
-        byte[] data = new byte[bytes];
-        new SecureRandom().nextBytes(data);
-        return Base64.encodeToString(data,
-                Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
-    }
-
-    // Volta do navegador com o codigo: troca por tokens (PKCE, sem
-    // segredo) e guarda o refresh token so neste aparelho.
-    public void handleBrowserRedirect(Uri uri, LoginCallback callback) {
-        Thread thread = new Thread(() -> {
-            try {
-                String error = uri.getQueryParameter("error");
-                if (error != null && !error.isEmpty()) {
-                    callback.onError("O login no navegador foi recusado ("
-                            + error + "). Tente de novo ou use a entrada "
-                            + "com código, logo abaixo do botão de login.");
-                    return;
-                }
-                String state = uri.getQueryParameter("state");
-                if (state == null || !state.equals(
-                        prefs.getString("yt_oauth_state", ""))) {
-                    callback.onError("O retorno do login não confere. "
-                            + "Toque em entrar de novo.");
-                    return;
-                }
-                String code = uri.getQueryParameter("code");
-                if (code == null || code.isEmpty()) {
-                    callback.onError("O Google não devolveu o código de "
-                            + "login. Tente de novo ou use a entrada com "
-                            + "código.");
-                    return;
-                }
-                Map<String, String> form = new LinkedHashMap<>();
-                form.put("client_id", androidClientId());
-                form.put("code", code);
-                form.put("code_verifier",
-                        prefs.getString("yt_pkce_verifier", ""));
-                form.put("redirect_uri", BROWSER_REDIRECT);
-                form.put("grant_type", "authorization_code");
-                JSONObject token = postForm(TOKEN_URL, form);
-                if (!token.has("access_token")) {
-                    callback.onError(friendlyError(token)
-                            + " Confira se a credencial colada é do tipo "
-                            + "Android e se o esquema personalizado está "
-                            + "ativado nela (Configurações avançadas).");
-                    return;
-                }
-                prefs.edit().putString("yt_token_client", "android").apply();
-                saveTokens(token);
-                String name = fetchChannelName(
-                        token.optString("access_token"));
-                prefs.edit().putString("yt_channel_name", name).apply();
-                callback.onLoggedIn(name);
-            } catch (Exception e) {
-                callback.onError("Não consegui concluir o login pelo "
-                        + "navegador: " + safeMessage(e) + ". Tente de "
-                        + "novo ou use a entrada com código.");
-            }
-        }, "youtube-browser-login");
-        thread.setDaemon(true);
-        thread.start();
     }
 
     public void saveCredential(String clientId, String clientSecret) {
@@ -245,7 +134,6 @@ public class YouTubeAuth {
                         "urn:ietf:params:oauth:grant-type:device_code");
                 JSONObject token = postForm(TOKEN_URL, poll);
                 if (token.has("access_token")) {
-                    prefs.edit().putString("yt_token_client", "tv").apply();
                     saveTokens(token);
                     String name = fetchChannelName(token.optString("access_token"));
                     prefs.edit().putString("yt_channel_name", name).apply();
@@ -310,16 +198,8 @@ public class YouTubeAuth {
             throw new Exception("Você ainda não entrou com a conta do YouTube.");
         }
         Map<String, String> form = new LinkedHashMap<>();
-        if ("android".equals(prefs.getString("yt_token_client", "tv"))) {
-            // Token do login pelo navegador: renova com o cliente Android,
-            // sem segredo.
-            form.put("client_id", androidClientId());
-        } else {
-            // Token do login por codigo (conta ja conectada): continua
-            // renovando com a credencial de TV, sem quebrar nada.
-            form.put("client_id", clientId());
-            form.put("client_secret", clientSecret());
-        }
+        form.put("client_id", clientId());
+        form.put("client_secret", clientSecret());
         form.put("refresh_token", refresh);
         form.put("grant_type", "refresh_token");
         JSONObject token = postForm(TOKEN_URL, form);

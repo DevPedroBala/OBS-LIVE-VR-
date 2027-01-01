@@ -49,7 +49,6 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private YouTubeAuth ytAuth;
     private YouTubeLive ytLive;
     private Button btLogin;
-    private Button btLoginCode;
     private Button btLogout;
     private TextView tvAccount;
     private EditText etTitle;
@@ -189,6 +188,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbYoutube.setChecked(youtube);
         rbTwitch.setChecked(!youtube);
         platform.setOnCheckedChangeListener((g, id) -> refreshPlatform());
+        rbYoutube.setOnClickListener(v -> {
+            rbYoutube.setChecked(true);
+            refreshPlatform();
+        });
+        rbTwitch.setOnClickListener(v -> {
+            rbTwitch.setChecked(true);
+            refreshPlatform();
+        });
         platformCard.addView(platform);
         root.addView(platformCard);
 
@@ -205,10 +212,6 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         btLogin = button("Entrar com minha conta do YouTube");
         btLogin.setOnClickListener(v -> onLoginClicked());
         ytSection.addView(btLogin);
-        btLoginCode = button("Entrar com código (alternativa)");
-        btLoginCode.setTextSize(15);
-        btLoginCode.setOnClickListener(v -> onLoginCodeClicked());
-        ytSection.addView(btLoginCode);
         tvAccount = label("", 15, Color.rgb(140, 255, 170));
         tvAccount.setTextSize(17);
         ytSection.addView(tvAccount);
@@ -503,7 +506,6 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         setContentView(shell);
 
-        handleLoginRedirect(getIntent());
         ChatReader.get().addListener(this);
         styleOptionGroup(new RadioButton[]{rbPrivacyPublic,
                 rbPrivacyUnlisted, rbPrivacyPrivate},
@@ -547,135 +549,12 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         return "public";
     }
 
-    // Login principal: abre o navegador do Quest, a pessoa toca na conta
-    // dela e volta para o app (igual ao BeamXR). Sem codigo para digitar.
     private void onLoginClicked() {
-        if (!ytAuth.hasAndroidCredential()) {
-            showAndroidCredentialDialog();
-            return;
-        }
-        startBrowserLogin();
-    }
-
-    // Alternativa escondida: o login antigo por codigo no celular.
-    private void onLoginCodeClicked() {
         if (!ytAuth.hasCredential()) {
             showCredentialDialog();
             return;
         }
         startYouTubeLogin();
-    }
-
-    private void startBrowserLogin() {
-        try {
-            tvAccount.setText("Abrindo o navegador para você tocar na "
-                    + "sua conta do Google...");
-            Intent intent = new Intent(Intent.ACTION_VIEW,
-                    Uri.parse(ytAuth.browserLoginUrl()));
-            startActivity(intent);
-        } catch (Exception e) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Não consegui abrir o navegador")
-                    .setMessage("Use a entrada com código, logo abaixo do "
-                            + "botão de login, ou tente de novo.")
-                    .setPositiveButton("Entendi", null)
-                    .show();
-        }
-    }
-
-    // Falta a credencial Android (passo unico no Google Cloud). Explica
-    // com o pacote e a impressao digital ja prontos para copiar da tela.
-    private void showAndroidCredentialDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(48, 24, 48, 0);
-        TextView text = label("Falta um passo único para o login direto "
-                + "pelo navegador: criar a credencial Android no mesmo "
-                + "projeto do Google Cloud (grátis).\n\n"
-                + "1. Abra console.cloud.google.com e entre no projeto "
-                + "OBS Live VR.\n"
-                + "2. Vá em Clientes e toque em Criar cliente.\n"
-                + "3. Tipo de aplicativo: Android. Nome: OBS Live VR.\n"
-                + "4. Nome do pacote: com.obs.livevr\n"
-                + "5. Impressão digital SHA-1:\n"
-                + "D0:B8:2E:7C:B7:4B:32:BD:69:10:C1:A4:0B:06:E7:A8:7D:F3:"
-                + "D7:32\n"
-                + "6. Toque em Criar. Depois abra o cliente criado, em "
-                + "Configurações avançadas ative o esquema de URI "
-                + "personalizado (custom URI scheme).\n"
-                + "7. Copie o ID do cliente e cole aqui embaixo. Ele fica "
-                + "salvo só neste Quest.\n\n"
-                + "Depois disso, entrar é só tocar no botão, escolher a "
-                + "conta no navegador e pronto. Enquanto isso, a entrada "
-                + "com código continua funcionando logo abaixo.", 15,
-                Color.WHITE);
-        text.setTextIsSelectable(true);
-        box.addView(text);
-        EditText etAndroidId = new EditText(this);
-        etAndroidId.setHint("ID do cliente Android "
-                + "(termina com .apps.googleusercontent.com)");
-        etAndroidId.setText(ytAuth.androidClientId());
-        box.addView(etAndroidId, matchWrap());
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
-        new AlertDialog.Builder(this)
-                .setTitle("Login direto pelo navegador")
-                .setView(scroll)
-                .setPositiveButton("Salvar e entrar", (dialog, which) -> {
-                    String id = etAndroidId.getText().toString().trim();
-                    if (id.isEmpty()) {
-                        Toast.makeText(this, "Cole o ID do cliente "
-                                + "Android para continuar.",
-                                Toast.LENGTH_LONG).show();
-                        return;
-                    }
-                    ytAuth.saveAndroidClientId(id);
-                    startBrowserLogin();
-                })
-                .setNegativeButton("Agora não", null)
-                .show();
-    }
-
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleLoginRedirect(intent);
-    }
-
-    private void handleLoginRedirect(Intent intent) {
-        if (intent == null || intent.getData() == null) return;
-        Uri data = intent.getData();
-        if (!"com.obs.livevr".equals(data.getScheme())) return;
-        tvAccount.setText("Voltou do navegador. Concluindo o login...");
-        ytAuth.handleBrowserRedirect(data, new YouTubeAuth.LoginCallback() {
-            @Override
-            public void onCode(String userCode, String verificationUrl) { }
-
-            @Override
-            public void onLoggedIn(String channelName) {
-                runOnUiThread(() -> {
-                    refreshAccount();
-                    Toast.makeText(MainActivity.this,
-                            "Conta conectada"
-                                    + (channelName.isEmpty() ? "."
-                                    : ": " + channelName),
-                            Toast.LENGTH_LONG).show();
-                });
-            }
-
-            @Override
-            public void onError(String message) {
-                runOnUiThread(() -> {
-                    refreshAccount();
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Não deu para entrar")
-                            .setMessage(message)
-                            .setPositiveButton("Entendi", null)
-                            .show();
-                });
-            }
-        });
     }
 
     // Sem credencial do Google ainda: explica o passo que falta e deixa
@@ -1290,6 +1169,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     // o clique do controle nunca parecer que "não aconteceu nada".
     private void styleOption(RadioButton button, boolean selected,
                              int selectedFill, int selectedStroke) {
+        String text = button.getText().toString();
+        if (text.startsWith("✓  ")) text = text.substring(3);
+        button.setText(selected ? "✓  " + text : text);
         int fill = selected ? selectedFill : Color.rgb(30, 42, 60);
         int stroke = selected ? selectedStroke : Color.rgb(52, 92, 122);
         button.setBackground(rounded(fill, stroke, 24, selected ? 4 : 2));
@@ -1301,6 +1183,16 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private void styleOptionGroup(RadioButton[] buttons, int selectedFill,
                                   int selectedStroke) {
         for (RadioButton button : buttons) {
+            // Clique explicito do controle do Quest: marca a opcao e
+            // atualiza o visual na hora, sem depender do comportamento
+            // padrao do RadioButton.
+            button.setOnClickListener(v -> {
+                button.setChecked(true);
+                for (RadioButton other : buttons) {
+                    styleOption(other, other.isChecked(), selectedFill,
+                            selectedStroke);
+                }
+            });
             button.setOnCheckedChangeListener((b, checked) -> {
                 for (RadioButton other : buttons) {
                     styleOption(other, other.isChecked(), selectedFill,
@@ -1396,6 +1288,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         view.setTypeface(Typeface.DEFAULT_BOLD);
         view.setPadding(28, 20, 28, 20);
         view.setMinHeight(84);
+        view.setClickable(true);
+        view.setFocusable(true);
         focusStyle(view, Color.rgb(16, 92, 112), Color.rgb(70, 180, 205));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,

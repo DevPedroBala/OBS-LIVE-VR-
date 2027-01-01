@@ -13,7 +13,6 @@
         android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true"
             android:resizeableActivity="true"
-            android:launchMode="singleTop"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout">
             <!-- Janela grande no Quest: abre no maior tamanho confortavel
@@ -25,14 +24,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <!-- Retorno do login do YouTube pelo navegador (OAuth PKCE) -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="com.obs.livevr"
-                    android:path="/oauth2redirect" />
             </intent-filter>
         </activity>
         <service android:name=".LiveService"
