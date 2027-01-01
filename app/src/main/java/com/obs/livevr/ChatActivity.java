@@ -18,6 +18,7 @@ import android.widget.TextView;
 // os controles do próprio Quest.
 public class ChatActivity extends Activity implements ChatReader.Listener {
     private TextView tvStatus;
+    private TextView tvLatest;
     private TextView tvMessages;
     private ScrollView scroll;
     private final StringBuilder log = new StringBuilder();
@@ -51,6 +52,22 @@ public class ChatActivity extends Activity implements ChatReader.Listener {
         tvStatus.setPadding(0, 8, 0, 8);
         root.addView(tvStatus);
 
+        // Ultima mensagem em destaque, grande, para ler de relance
+        // com o painel aberto/fixado ao lado do jogo.
+        tvLatest = new TextView(this);
+        tvLatest.setText("💬 Última mensagem do chat aparece aqui, grande.");
+        tvLatest.setTextSize(26);
+        tvLatest.setTextColor(Color.WHITE);
+        tvLatest.setTypeface(Typeface.DEFAULT_BOLD);
+        tvLatest.setLineSpacing(6, 1.15f);
+        tvLatest.setPadding(24, 18, 24, 18);
+        GradientDrawable latestBg = new GradientDrawable();
+        latestBg.setColor(Color.argb(242, 4, 12, 28));
+        latestBg.setCornerRadius(28);
+        latestBg.setStroke(3, Color.rgb(60, 150, 255));
+        tvLatest.setBackground(latestBg);
+        root.addView(tvLatest);
+
         for (String line : ChatReader.get().historySnapshot()) {
             log.append(line).append("\n");
         }
@@ -67,9 +84,13 @@ public class ChatActivity extends Activity implements ChatReader.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         TextView hint = new TextView(this);
-        hint.setText("Arraste este painel para o canto da visão e ajuste "
-                + "o tamanho com os controles do Quest. Ele só mostra o "
-                + "chat: não captura os controles do jogo.");
+        hint.setText("Abra/fixe este painel antes de entrar no jogo e "
+                + "arraste para o canto da visão, ajustando o tamanho "
+                + "com os controles do Quest. Ele só mostra o chat: "
+                + "não captura os controles do jogo. Dentro de jogo "
+                + "imersivo, quem decide se o painel continua visível "
+                + "é o Horizon OS; o aviso principal é a notificação "
+                + "do sistema.");
         hint.setTextSize(13);
         hint.setTextColor(Color.LTGRAY);
         hint.setPadding(0, 10, 0, 6);
@@ -112,6 +133,9 @@ public class ChatActivity extends Activity implements ChatReader.Listener {
                 log.delete(0, log.length() - 6000);
             }
             tvMessages.setText(log.toString());
+            if (tvLatest != null) {
+                tvLatest.setText("💬 " + user + "\n" + text);
+            }
             scrollToBottom();
         });
     }
