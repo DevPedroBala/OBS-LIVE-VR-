@@ -74,6 +74,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private TextView tvHomeLive;
     private TextView tvSideLive;
     private Button btHomeLogin;
+    private Bitmap cachedLogo;
     private android.view.View cardPlatform;
     private android.view.View cardLive;
     private android.view.View cardChat;
@@ -172,9 +173,16 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{Color.rgb(2, 10, 24), Color.BLACK});
         sidebar.setBackground(sideBg);
-        TextView logo = label("OBS\nLIVE VR", 30, Color.WHITE);
-        logo.setTypeface(Typeface.DEFAULT_BOLD);
-        sidebar.addView(logo);
+        // Logo escolhida pelo Pedro (óculos azul neon com play e
+        // luzinha vermelha, nome embaixo), desenho nosso.
+        ImageView logo = new ImageView(this);
+        Bitmap logoBitmap = logoBitmap();
+        if (logoBitmap != null) logo.setImageBitmap(logoBitmap);
+        logo.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams logoParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 250);
+        logoParams.setMargins(0, 0, 0, 10);
+        sidebar.addView(logo, logoParams);
         TextView badge = label("●  AO VIVO DO QUEST", 13,
                 Color.rgb(255, 90, 110));
         badge.setTypeface(Typeface.DEFAULT_BOLD);
@@ -222,30 +230,55 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         LinearLayout pageChat = pages[3];
         LinearLayout pageReplay = pages[4];
 
-        // Página principal: boas-vindas, conta, botão grande para
+        // Página principal totalmente nova: logo em destaque num
+        // painel azul/preto, boas-vindas, conta, botão grande para
         // fazer live, estado da live e compartilhar (cartão abaixo).
-        // Nada de formulário empilhado aqui.
-        TextView title = label("OBS Live VR", 38, Color.WHITE);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        pageHome.addView(title);
-        pageHome.addView(label("Bem-vindo! Faça live do seu Meta Quest "
-                + "para o YouTube ou a Twitch, sem computador.", 17,
-                Color.rgb(180, 205, 225)));
-        LinearLayout homeCard = card();
+        // Nada do layout empilhado antigo aqui.
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setPadding(48, 44, 48, 44);
+        GradientDrawable heroBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.rgb(4, 24, 58), Color.BLACK});
+        heroBg.setCornerRadius(36);
+        heroBg.setStroke(3, Color.rgb(40, 140, 255));
+        hero.setBackground(heroBg);
+        LinearLayout.LayoutParams heroParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        heroParams.setMargins(0, 6, 0, 14);
+        hero.setLayoutParams(heroParams);
+        ImageView heroLogo = new ImageView(this);
+        if (logoBitmap != null) heroLogo.setImageBitmap(logoBitmap);
+        heroLogo.setAdjustViewBounds(true);
+        hero.addView(heroLogo, new LinearLayout.LayoutParams(430, 430));
+        TextView welcome = label("Bem-vindo ao OBS Live VR!", 30,
+                Color.WHITE);
+        welcome.setTypeface(Typeface.DEFAULT_BOLD);
+        welcome.setGravity(Gravity.CENTER);
+        hero.addView(welcome);
+        TextView welcomeSub = label("Faça live do seu Meta Quest para o "
+                + "YouTube ou a Twitch, direto do aparelho, sem "
+                + "computador.", 17, Color.rgb(180, 215, 245));
+        welcomeSub.setGravity(Gravity.CENTER);
+        hero.addView(welcomeSub);
         tvHomeAccount = label("", 18, Color.rgb(140, 255, 170));
-        homeCard.addView(tvHomeAccount);
+        tvHomeAccount.setGravity(Gravity.CENTER);
+        hero.addView(tvHomeAccount);
         btHomeLogin = button("Entrar com minha conta do YouTube");
         btHomeLogin.setOnClickListener(v -> onLoginClicked());
-        homeCard.addView(btHomeLogin);
+        hero.addView(btHomeLogin);
         Button btHomeLive = button("▶  FAZER LIVE");
         stylePrimary(btHomeLive);
-        btHomeLive.setTextSize(26);
-        btHomeLive.setMinHeight(120);
+        btHomeLive.setTextSize(28);
+        btHomeLive.setMinHeight(130);
         btHomeLive.setOnClickListener(v -> showPage(2));
-        homeCard.addView(btHomeLive);
+        hero.addView(btHomeLive);
         tvHomeLive = label("", 18, Color.rgb(140, 255, 170));
-        homeCard.addView(tvHomeLive);
-        pageHome.addView(homeCard);
+        tvHomeLive.setGravity(Gravity.CENTER);
+        hero.addView(tvHomeLive);
+        pageHome.addView(hero);
 
         pageConta.addView(groupHeader("CONTA E REGISTRO"));
         LinearLayout platformCard = card();
@@ -755,6 +788,57 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         bannerParams.setMargins(240, 40, 240, 0);
         frame.addView(chatBanner, bannerParams);
+
+        // Tela de abertura: logo girando/brilhando por cerca de 2
+        // segundos e depois entra na página principal. É só uma
+        // camada visual por cima: passado o tempo, ela some de
+        // qualquer jeito e nada trava (atualização e conta logada
+        // seguem normais). Voltando do login direto, sem abertura.
+        boolean fromDirectLogin = getIntent() != null
+                && getIntent().getData() != null
+                && GoogleConfig.DIRECT_REDIRECT_SCHEME.equals(
+                getIntent().getData().getScheme());
+        if (!fromDirectLogin) {
+            LinearLayout splash = new LinearLayout(this);
+            splash.setOrientation(LinearLayout.VERTICAL);
+            splash.setGravity(Gravity.CENTER);
+            GradientDrawable splashBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.rgb(2, 10, 30), Color.BLACK});
+            splash.setBackground(splashBg);
+            ImageView splashLogo = new ImageView(this);
+            if (logoBitmap != null) splashLogo.setImageBitmap(logoBitmap);
+            splashLogo.setAdjustViewBounds(true);
+            splash.addView(splashLogo,
+                    new LinearLayout.LayoutParams(520, 520));
+            TextView splashName = label("OBS LIVE VR", 40, Color.WHITE);
+            splashName.setTypeface(Typeface.DEFAULT_BOLD);
+            splashName.setGravity(Gravity.CENTER);
+            splash.addView(splashName);
+            TextView splashSub = label("Carregando...", 18,
+                    Color.rgb(140, 200, 255));
+            splashSub.setGravity(Gravity.CENTER);
+            splash.addView(splashSub);
+            frame.addView(splash, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            splashLogo.setAlpha(0f);
+            splashLogo.setScaleX(0.7f);
+            splashLogo.setScaleY(0.7f);
+            splashLogo.animate()
+                    .alpha(1f).scaleX(1f).scaleY(1f).rotationY(360f)
+                    .setDuration(1600).start();
+            splashName.setAlpha(0f);
+            splashName.animate().alpha(1f).setStartDelay(500)
+                    .setDuration(800).start();
+            handler.postDelayed(() -> {
+                splash.animate().alpha(0f).setDuration(300)
+                        .withEndAction(() -> frame.removeView(splash))
+                        .start();
+                // Rede de segurança: some de qualquer jeito.
+                handler.postDelayed(() -> frame.removeView(splash), 600);
+            }, 2000);
+        }
         setContentView(frame);
 
         ChatReader.get().addListener(this);
@@ -1856,6 +1940,27 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                         + "continua normal, sem a imagem.");
             }
         }, 10000);
+    }
+
+
+    // Logo do aplicativo (assets/logo.png.b64, o mesmo arquivo do
+    // icone do launcher), decodificada uma vez e reutilizada na
+    // barra esquerda, na pagina principal e na abertura.
+    private Bitmap logoBitmap() {
+        if (cachedLogo != null) return cachedLogo;
+        try (java.io.InputStream in = getAssets().open("logo.png.b64")) {
+            java.io.ByteArrayOutputStream out =
+                    new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+            byte[] png = android.util.Base64.decode(
+                    out.toString("UTF-8"), android.util.Base64.DEFAULT);
+            cachedLogo = BitmapFactory.decodeByteArray(png, 0, png.length);
+        } catch (Exception e) {
+            cachedLogo = null;
+        }
+        return cachedLogo;
     }
 
     // Troca a página do centro: só a escolhida fica visível, o item

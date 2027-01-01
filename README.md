@@ -4,6 +4,7 @@ Aplicativo para Meta Quest para transmitir ao vivo a tela do Quest para
 YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
 
 ## O que já tem
+- Logo própria (óculos azul neon com play e luzinha vermelha, nome embaixo) como ícone do aplicativo, na barra esquerda, na página principal e na tela de abertura animada (logo girando/brilhando por cerca de 2 segundos ao abrir).
 - Painel em português dentro do Quest, abrindo em janela grande, com barra esquerda com páginas de verdade (**Início, Conta, Fazer live, Chat, Replay** — clicar troca o centro inteiro e mostra só aquela página, com o item selecionado destacado; o estado AO VIVO fica visível na barra em qualquer página), cartões arredondados e tema azul com preto: escolha YouTube ou Twitch (o cartão de conta muda junto: login do YouTube ou canal + chave da Twitch). Todas as opções (plataforma, privacidade, áudio, chat texto/voz, voz masculina/feminina) mostram o selecionado bem visível.
 - **Login direto com a conta do YouTube**: apertando o botão, abre a
   tela de contas do Google no navegador do próprio Quest (cliente
