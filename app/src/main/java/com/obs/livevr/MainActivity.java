@@ -26,9 +26,11 @@ import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
@@ -37,6 +39,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayDeque;
 import java.util.Locale;
 
 // Tela inicial do OBS Live VR (painel 2D no Quest):
@@ -110,6 +113,20 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private boolean chatPanelVisible = true;
     private boolean askedNotifications;
     private int chatNotificationId = 2000;
+    // Aviso grande de texto no meio da tela (modo texto): fila de
+    // mensagens, uma de cada vez, some sozinho.
+    private LinearLayout chatBanner;
+    private TextView tvBannerUser;
+    private TextView tvBannerText;
+    private final ArrayDeque<String[]> chatBannerQueue = new ArrayDeque<>();
+    private boolean chatBannerShowing;
+    private final Runnable hideChatBanner = () -> {
+        chatBannerShowing = false;
+        if (chatBanner != null) {
+            chatBanner.setVisibility(android.view.View.GONE);
+        }
+        showNextChatBanner();
+    };
     private final StringBuilder chatLog = new StringBuilder();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable tick = new Runnable() {
@@ -135,8 +152,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         shell.setOrientation(LinearLayout.HORIZONTAL);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.rgb(7, 42, 54), Color.rgb(13, 20, 38),
-                        Color.rgb(38, 16, 54)});
+                new int[]{Color.BLACK, Color.rgb(2, 6, 14),
+                        Color.rgb(4, 12, 28)});
         shell.setBackground(bg);
 
         LinearLayout sidebar = new LinearLayout(this);
@@ -144,7 +161,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         sidebar.setPadding(30, 44, 30, 44);
         GradientDrawable sideBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.rgb(8, 64, 78), Color.rgb(10, 18, 34)});
+                new int[]{Color.rgb(2, 10, 24), Color.BLACK});
         sidebar.setBackground(sideBg);
         TextView logo = label("OBS\nLIVE VR", 30, Color.WHITE);
         logo.setTypeface(Typeface.DEFAULT_BOLD);
@@ -155,14 +172,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         sidebar.addView(badge);
         sidebar.addView(label("Transmita a tela do Quest, sem PC.", 14,
                 Color.rgb(170, 205, 220)));
-        Button navHome = button("⌂   Início");
+        Button navHome = button("⌂   Conta");
         navHome.setOnClickListener(v -> scrollToCard(cardPlatform));
         sidebar.addView(navHome);
-        Button navLive = button("▶   Fazer live");
+        Button navLive = button("▶   Live");
         stylePrimary(navLive);
         navLive.setOnClickListener(v -> scrollToCard(cardLive));
         sidebar.addView(navLive);
-        Button navSettings = button("⚙   Configurações");
+        Button navSettings = button("💬   Chat");
         navSettings.setOnClickListener(v -> scrollToCard(cardChat));
         sidebar.addView(navSettings);
         TextView sideHint = label("YouTube e Twitch direto do Quest. "
@@ -183,6 +200,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 + "o botão grande para entrar no ar.", 16,
                 Color.rgb(180, 205, 225)));
 
+        root.addView(groupHeader("1 · CONTA E REGISTRO"));
         LinearLayout platformCard = card();
         cardPlatform = platformCard;
         platformCard.addView(section("Plataforma"));
@@ -275,6 +293,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         accountCard.addView(twitchSection);
         root.addView(accountCard);
 
+        TextView liveHeader = groupHeader("2 · SUA LIVE");
+        root.addView(liveHeader);
         LinearLayout liveCard = card();
         cardLive = liveCard;
         liveCard.addView(section("Sua live no YouTube"));
@@ -393,10 +413,12 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         etKey.setText(prefs.getString("stream_key", ""));
         fieldStyle(etKey);
         manualCard.addView(etKey, matchWrap());
-        root.addView(manualCard);
+        // Chave manual é parte da conta/registro: entra antes da
+        // seção da live, não no meio dela.
+        root.addView(manualCard, root.indexOfChild(liveHeader));
 
         LinearLayout startCard = card();
-        startCard.addView(section("Áudio da live"));
+        startCard.addView(section("Áudio e entrar ao vivo"));
         RadioGroup audio = new RadioGroup(this);
         audio.setOrientation(LinearLayout.HORIZONTAL);
         rbAudioMix = radio("Jogo + microfone");
@@ -477,8 +499,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         tvBuffer = label(LiveService.bufferStatus, 15, Color.rgb(160, 210, 255));
         replayCard.addView(tvBuffer);
 
-        root.addView(replayCard);
-
+        root.addView(groupHeader("3 · CHAT DA LIVE"));
         LinearLayout chatCard = card();
         cardChat = chatCard;
         chatCard.addView(section("Chat da live"));
@@ -569,8 +590,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         chatPanel = new LinearLayout(this);
         ((LinearLayout) chatPanel).setOrientation(LinearLayout.VERTICAL);
         ((LinearLayout) chatPanel).setPadding(24, 16, 24, 16);
-        chatPanel.setBackground(rounded(Color.rgb(13, 22, 36),
-                Color.rgb(52, 92, 122), 24, 2));
+        chatPanel.setBackground(rounded(Color.rgb(4, 8, 16),
+                Color.rgb(35, 80, 140), 24, 2));
         TextView chatPanelTitle = label("Mensagens do chat (mais recentes "
                 + "embaixo):", 15, Color.rgb(120, 225, 255));
         ((LinearLayout) chatPanel).addView(chatPanelTitle);
@@ -586,23 +607,41 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
         root.addView(chatCard);
 
+        root.addView(groupHeader("4 · REPLAY"));
+        root.addView(replayCard);
+
         mainScroll = new ScrollView(this);
         mainScroll.addView(root);
         shell.addView(mainScroll, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        setContentView(shell);
+
+        // Camada por cima de tudo para o aviso grande do chat (modo
+        // texto): no meio da tela, um pouco para cima do meio, sem
+        // capturar clique/foco dos botões.
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(shell, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        chatBanner = buildChatBanner();
+        FrameLayout.LayoutParams bannerParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER);
+        bannerParams.setMargins(240, 0, 240, 200);
+        frame.addView(chatBanner, bannerParams);
+        setContentView(frame);
 
         ChatReader.get().addListener(this);
         styleOptionGroup(new RadioButton[]{rbPrivacyPublic,
                 rbPrivacyUnlisted, rbPrivacyPrivate},
-                Color.rgb(16, 92, 112), Color.rgb(70, 180, 205));
+                Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
         styleOptionGroup(new RadioButton[]{rbAudioMix, rbAudioMic,
-                rbAudioGame, rbAudioExperimental}, Color.rgb(16, 92, 112),
-                Color.rgb(70, 180, 205));
+                rbAudioGame, rbAudioExperimental}, Color.rgb(12, 70, 160),
+                Color.rgb(90, 180, 255));
         styleOptionGroup(new RadioButton[]{rbChatText, rbChatVoice},
-                Color.rgb(16, 92, 112), Color.rgb(70, 180, 205));
+                Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
         styleOptionGroup(new RadioButton[]{rbVoiceMale, rbVoiceFemale},
-                Color.rgb(90, 40, 130), Color.rgb(190, 140, 255));
+                Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
         refreshPlatform();
         applyChatMode();
         applyVoiceGender();
@@ -873,9 +912,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     + "mostra as mensagens quando você abrir. Escolha "
                     + "masculina ou feminina e toque em Ouvir a voz "
                     + "escolhida."
-                    : "Chat por texto: cada mensagem nova chega como "
-                    + "aviso na tela com nome + mensagem (sem voz) e "
-                    + "fica no painel Ver chat abaixo.");
+                    : "Chat por texto: cada mensagem nova aparece "
+                    + "GRANDE no meio da tela, com nome + mensagem "
+                    + "(sem voz), e fica no painel Ver chat abaixo.");
         }
         if (voice && !VoiceReader.get(this).offlineInstalled()
                 && tvVoiceStatus != null) {
@@ -1183,12 +1222,20 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }
     }
 
-    // Aviso de texto de cada mensagem nova: notificação do sistema do
-    // Quest (quando a permissão foi dada) + aviso na tela. Só no modo
-    // texto; no modo voz quem avisa é a voz.
+    // Aviso de texto de cada mensagem nova: banner GRANDE no meio da
+    // tela do app (principal, legível jogando) + notificação do
+    // sistema do Quest como complemento. Só no modo texto; no modo
+    // voz quem avisa é a voz, sem aviso de texto.
     private void showChatTextNotice(String user, String text) {
-        runOnUiThread(() -> Toast.makeText(getApplicationContext(),
-                "💬 " + user + ": " + text, Toast.LENGTH_LONG).show());
+        runOnUiThread(() -> {
+            // Fila: se chegarem várias, mostra uma de cada vez. Teto
+            // para não atrasar demais em chat muito movimentado.
+            while (chatBannerQueue.size() >= 12) {
+                chatBannerQueue.pollFirst();
+            }
+            chatBannerQueue.addLast(new String[]{user, text});
+            showNextChatBanner();
+        });
         try {
             createChatChannel();
             NotificationManager nm =
@@ -1218,6 +1265,52 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }
     }
 
+    // Cartão grande do aviso de texto: nome em destaque + mensagem em
+    // fonte grande, fundo escuro com contraste. Não é clicável nem
+    // focável, então não rouba o controle dos botões do app/jogo.
+    private LinearLayout buildChatBanner() {
+        LinearLayout banner = new LinearLayout(this);
+        banner.setOrientation(LinearLayout.VERTICAL);
+        banner.setPadding(48, 36, 48, 40);
+        banner.setBackground(rounded(Color.argb(242, 10, 22, 36),
+                Color.rgb(80, 200, 235), 36, 4));
+        banner.setElevation(24f);
+        banner.setClickable(false);
+        banner.setFocusable(false);
+        TextView header = label("💬  CHAT DA LIVE", 17,
+                Color.rgb(120, 225, 255));
+        header.setTypeface(Typeface.DEFAULT_BOLD);
+        header.setPadding(0, 0, 0, 4);
+        banner.addView(header);
+        tvBannerUser = label("", 27, Color.rgb(255, 214, 90));
+        tvBannerUser.setTypeface(Typeface.DEFAULT_BOLD);
+        tvBannerUser.setPadding(0, 2, 0, 2);
+        banner.addView(tvBannerUser);
+        tvBannerText = label("", 36, Color.WHITE);
+        tvBannerText.setTypeface(Typeface.DEFAULT_BOLD);
+        tvBannerText.setLineSpacing(6, 1.15f);
+        tvBannerText.setPadding(0, 2, 0, 0);
+        banner.addView(tvBannerText);
+        banner.setVisibility(android.view.View.GONE);
+        return banner;
+    }
+
+    private void showNextChatBanner() {
+        if (chatBannerShowing || chatBanner == null) return;
+        String[] next = chatBannerQueue.pollFirst();
+        if (next == null) return;
+        chatBannerShowing = true;
+        tvBannerUser.setText(next[0]);
+        tvBannerText.setText(next[1]);
+        chatBanner.setVisibility(android.view.View.VISIBLE);
+        chatBanner.bringToFront();
+        // Tempo para ler: base de 4,5s + tempo pelo tamanho da
+        // mensagem, até 11s. Some sozinho e mostra a próxima da fila.
+        long millis = 4500L + Math.min(6500L, next[1].length() * 55L);
+        handler.removeCallbacks(hideChatBanner);
+        handler.postDelayed(hideChatBanner, millis);
+    }
+
     @Override
     public void onChatStatus(String text) {
         runOnUiThread(() -> {
@@ -1241,6 +1334,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(hideChatBanner);
         ChatReader.get().removeListener(this);
         updater.unregister();
         super.onDestroy();
@@ -1263,9 +1357,18 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     private TextView section(String text) {
-        TextView view = label(text, 21, Color.rgb(120, 225, 255));
+        TextView view = label(text, 23, Color.rgb(90, 180, 255));
         view.setTypeface(Typeface.DEFAULT_BOLD);
         view.setPadding(0, 6, 0, 14);
+        return view;
+    }
+
+    // Cabeçalho de cada parte da tela (conta, live, chat, replay),
+    // para tudo da mesma parte ficar junto e fácil de achar.
+    private TextView groupHeader(String text) {
+        TextView view = label(text, 20, Color.rgb(90, 180, 255));
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setPadding(6, 34, 0, 2);
         return view;
     }
 
@@ -1273,8 +1376,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         LinearLayout view = new LinearLayout(this);
         view.setOrientation(LinearLayout.VERTICAL);
         view.setPadding(36, 28, 36, 32);
-        view.setBackground(rounded(Color.argb(225, 24, 34, 52),
-                Color.rgb(46, 84, 112), 30, 2));
+        view.setBackground(rounded(Color.argb(238, 7, 12, 22),
+                Color.rgb(28, 92, 165), 30, 2));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1302,7 +1405,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
     private void fieldStyle(EditText field) {
         field.setPadding(28, 22, 28, 22);
-        focusStyle(field, Color.rgb(13, 22, 36), Color.rgb(52, 92, 122));
+        focusStyle(field, Color.rgb(4, 8, 16), Color.rgb(35, 80, 140));
     }
 
     private void stylePrimary(Button button) {
@@ -1383,8 +1486,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         String text = button.getText().toString();
         if (text.startsWith("✓  ")) text = text.substring(3);
         button.setText(selected ? "✓  " + text : text);
-        int fill = selected ? selectedFill : Color.rgb(30, 42, 60);
-        int stroke = selected ? selectedStroke : Color.rgb(52, 92, 122);
+        int fill = selected ? selectedFill : Color.rgb(10, 16, 28);
+        int stroke = selected ? selectedStroke : Color.rgb(35, 80, 140);
         button.setBackground(rounded(fill, stroke, 24, selected ? 4 : 2));
         button.setOnFocusChangeListener((v, hasFocus) -> v.setBackground(
                 rounded(fill, hasFocus ? Color.rgb(255, 214, 90) : stroke,
@@ -1481,7 +1584,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         view.setClickable(true);
         view.setFocusable(true);
         view.setButtonDrawable(null);
-        focusStyle(view, Color.rgb(30, 42, 60), Color.rgb(52, 92, 122));
+        focusStyle(view, Color.rgb(10, 16, 28), Color.rgb(35, 80, 140));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1501,7 +1604,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         view.setMinHeight(84);
         view.setClickable(true);
         view.setFocusable(true);
-        focusStyle(view, Color.rgb(16, 92, 112), Color.rgb(70, 180, 205));
+        focusStyle(view, Color.rgb(10, 52, 110), Color.rgb(60, 150, 255));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);

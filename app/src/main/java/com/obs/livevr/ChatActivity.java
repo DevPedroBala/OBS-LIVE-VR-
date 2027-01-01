@@ -31,13 +31,13 @@ public class ChatActivity extends Activity implements ChatReader.Listener {
         root.setPadding(28, 24, 28, 24);
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{Color.rgb(7, 42, 54), Color.rgb(24, 18, 46)});
+                new int[]{Color.BLACK, Color.rgb(4, 12, 28)});
         root.setBackground(bg);
 
         TextView title = new TextView(this);
         title.setText("💬 Chat da live");
         title.setTextSize(24);
-        title.setTextColor(Color.rgb(120, 225, 255));
+        title.setTextColor(Color.rgb(90, 180, 255));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
 
@@ -85,9 +85,9 @@ public class ChatActivity extends Activity implements ChatReader.Listener {
         btClose.setClickable(true);
         btClose.setFocusable(true);
         GradientDrawable buttonBg = new GradientDrawable();
-        buttonBg.setColor(Color.rgb(16, 92, 112));
+        buttonBg.setColor(Color.rgb(10, 52, 110));
         buttonBg.setCornerRadius(24);
-        buttonBg.setStroke(2, Color.rgb(70, 180, 205));
+        buttonBg.setStroke(2, Color.rgb(60, 150, 255));
         btClose.setBackground(buttonBg);
         btClose.setOnClickListener(v -> finish());
         root.addView(btClose, new LinearLayout.LayoutParams(
