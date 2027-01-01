@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Locale;
 
 import com.pedro.common.ConnectChecker;
+import com.pedro.encoder.input.audio.CustomAudioEffect;
 import com.pedro.encoder.input.sources.audio.InternalAudioSource;
 import com.pedro.encoder.input.sources.audio.MicrophoneSource;
 import com.pedro.encoder.input.sources.audio.MixAudioSource;
@@ -84,8 +85,12 @@ public class LiveService extends Service implements ConnectChecker {
         // A captura só gera quadros quando a tela muda; força render contínuo.
         stream.getGlInterface().setForceRender(true, 30);
         try {
+            // echoCanceler=false, noiseSuppressor=false explicitos:
+            // nenhum efeito do Android abafando o microfone (no modo
+            // Vozes experimental isso apagaria a voz dos amigos
+            // vindo dos alto-falantes).
             prepared = stream.prepareVideo(1280, 720, 4500 * 1000, 30, 2, 0)
-                    && stream.prepareAudio(44100, true, 128 * 1000);
+                    && stream.prepareAudio(44100, true, 128 * 1000, false, false);
         } catch (Exception e) {
             prepared = false;
         }
@@ -140,12 +145,29 @@ public class LiveService extends Service implements ConnectChecker {
             } else if ("microfone".equals(audio)) {
                 stream.changeAudioSource(new MicrophoneSource());
             } else if ("experimental".equals(audio)) {
-                // Experimental: jogo + microfone sem cancelamento
-                // (UNPROCESSED), para o microfone tentar captar dos
-                // alto-falantes a voz das outras pessoas. Pode dar
-                // eco/feedback e duplicar o som do jogo; por isso é
-                // opção separada e rotulada, nunca o padrão.
-                stream.changeAudioSource(new MixAudioSource(projection, null, MediaRecorder.AudioSource.UNPROCESSED));
+                // Vozes (experimental): para jogos como ExfilZone, em
+                // que a voz dos amigos nao entra na captura interna.
+                // Caminho legitimo: o microfone captando os
+                // alto-falantes do Quest (usar sem fone, volume alto).
+                // - UNPROCESSED: fonte mais crua, sem cancelamento de
+                //   eco, sem supressao de ruido e sem ganho automatico
+                //   abafando a voz dos amigos (prepareAudio tambem
+                //   vai com echo/noise desligados).
+                // - Ganho do microfone bem alto (2.6x) para a voz dos
+                //   amigos ficar audivel; jogo interno mais baixo
+                //   (0.55x) para a voz se destacar e reduzir a
+                //   duplicacao/eco do som do jogo.
+                // - Limiter suave no resultado: segura os picos
+                //   quando o Pedro fala perto do microfone, sem
+                //   estourar/distorcer a live.
+                // Pode dar eco; por isso e opcao separada e rotulada,
+                // nunca o padrao.
+                MixAudioSource mix = new MixAudioSource(projection, null,
+                        MediaRecorder.AudioSource.UNPROCESSED);
+                mix.setMicrophoneVolume(2.6f);
+                mix.setInternalVolume(0.55f);
+                mix.setAudioEffect(new SoftLimiter());
+                stream.changeAudioSource(mix);
             } else {
                 // Padrão: áudio do jogo + microfone juntos.
                 stream.changeAudioSource(new MixAudioSource(projection, null, MediaRecorder.AudioSource.DEFAULT));
@@ -379,5 +401,30 @@ public class LiveService extends Service implements ConnectChecker {
     }
 
     @Override public void onAuthSuccess() {
+    }
+
+    // Limiter suave (soft-knee) para o modo Vozes (experimental):
+    // abaixo do limiar nao mexe em nada; acima, comprime forte o
+    // excesso para a voz perto do microfone nao estourar a live.
+    // PCM 16-bit little-endian, no proprio buffer.
+    static class SoftLimiter extends CustomAudioEffect {
+        private static final int THRESHOLD = 22000; // ~0.67 do maximo
+        private static final int CEILING = 32000;
+
+        @Override
+        public byte[] process(byte[] pcmBuffer) {
+            for (int i = 0; i + 1 < pcmBuffer.length; i += 2) {
+                int sample = (pcmBuffer[i] & 0xFF) | (pcmBuffer[i + 1] << 8);
+                int abs = Math.abs(sample);
+                if (abs > THRESHOLD) {
+                    int limited = THRESHOLD + (abs - THRESHOLD) / 4;
+                    if (limited > CEILING) limited = CEILING;
+                    sample = sample < 0 ? -limited : limited;
+                    pcmBuffer[i] = (byte) (sample & 0xFF);
+                    pcmBuffer[i + 1] = (byte) ((sample >> 8) & 0xFF);
+                }
+            }
+            return pcmBuffer;
+        }
     }
 }
