@@ -36,6 +36,8 @@ import com.pedro.encoder.input.sources.video.NoVideoSource;
 import com.pedro.encoder.input.sources.video.ScreenSource;
 import com.pedro.library.generic.GenericStream;
 import com.pedro.library.view.TakePhotoCallback;
+import com.pedro.common.StreamingStatsReport;
+import com.pedro.library.util.QueueAwareBitrateAdapter;
 
 // Serviço em primeiro plano que segura a captura de tela e transmite via RTMP
 // para YouTube ou Twitch, com áudio do jogo + microfone misturados (MixAudioSource).
@@ -68,7 +70,8 @@ public class LiveService extends Service implements ConnectChecker {
     }
     private MediaProjection projection;
     private boolean prepared = false;
-    private String preparedQuality = "720";
+    private String preparedConfig = "720/60";
+    private QueueAwareBitrateAdapter bitrateAdapter;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<File> segments = new ArrayList<>();
     private File currentSegment;
@@ -84,8 +87,9 @@ public class LiveService extends Service implements ConnectChecker {
         ChatNoticeManager.get(this).init();
         stream = new GenericStream(getBaseContext(), this,
                 new NoVideoSource(), new MicrophoneSource());
-        // A captura só gera quadros quando a tela muda; força render contínuo.
-        stream.getGlInterface().setForceRender(true, 30);
+        // A captura só gera quadros quando a tela muda; força render
+        // contínuo na taxa escolhida (ajustado em prepareForQuality).
+        stream.getGlInterface().setForceRender(true, 60);
         try {
             // Preparo inicial sem efeitos; o tratamento de cada modo
             // de audio e aplicado na hora de comecar (ver
@@ -93,9 +97,11 @@ public class LiveService extends Service implements ConnectChecker {
             // cancelamento de eco + supressao de ruido ligados
             // (sem isso o chiado/barulhinho de fundo do microfone
             // vai direto para a live), Vozes experimental cru.
-            preparedQuality = getSharedPreferences("obs_live_vr",
+            String quality = getSharedPreferences("obs_live_vr",
                     MODE_PRIVATE).getString("live_quality", "720");
-            prepared = prepareForQuality(preparedQuality);
+            String fps = getSharedPreferences("obs_live_vr",
+                    MODE_PRIVATE).getString("live_fps", "60");
+            prepared = prepareForQuality(quality, fps);
         } catch (Exception e) {
             prepared = false;
         }
@@ -138,11 +144,16 @@ public class LiveService extends Service implements ConnectChecker {
                 quality = getSharedPreferences("obs_live_vr",
                         MODE_PRIVATE).getString("live_quality", "720");
             }
-            if (!quality.equals(preparedQuality)) {
+            String fps = intent.getStringExtra("live_fps");
+            if (fps == null) {
+                fps = getSharedPreferences("obs_live_vr",
+                        MODE_PRIVATE).getString("live_fps", "60");
+            }
+            if (!(quality + "/" + fps).equals(preparedConfig)) {
                 if (stream.isRecording()) {
                     try { stream.stopRecord(); } catch (Exception ignored) { }
                 }
-                prepared = prepareForQuality(quality);
+                prepared = prepareForQuality(quality, fps);
                 if (!prepared) {
                     status = "Este aparelho não aceitou a qualidade "
                             + "escolhida. Tente 720p.";
@@ -233,30 +244,70 @@ public class LiveService extends Service implements ConnectChecker {
         return START_STICKY;
     }
 
-    // Prepara vídeo+áudio na qualidade escolhida. 720p é o de
-    // sempre (1280x720, 4,5 Mbps); 1080p é 1920x1080 a 10 Mbps,
-    // dentro do que YouTube/Twitch aceitam e sem pesar demais no
-    // Quest. As duas são 16:9, mesma proporção da captura: nada
-    // estica nem distorce. Se o aparelho recusar 1080p, cai para
-    // 720p em vez de não transmitir.
-    private boolean prepareForQuality(String quality) {
+    // Prepara vídeo+áudio na qualidade e taxa de quadros
+    // escolhidas. Padrão recomendado: 720p a 60 quadros — jogo de
+    // tiro fica liso sem pesar no Quest nem na internet. Bitrates
+    // equilibrados (faixa que YouTube/Twitch recomendam, sem
+    // exagerar: bitrate alto demais em internet fraca faz a live
+    // travar para quem assiste):
+    //   720p30 4,5 Mbps | 720p60 6 Mbps
+    //   1080p30 8 Mbps  | 1080p60 12 Mbps
+    // Keyframe a cada 2s, como o YouTube pede. As duas resoluções
+    // são 16:9, mesma proporção da captura: nada estica. Se o
+    // aparelho recusar a combinação, desce um degrau de cada vez
+    // (1080p60 -> 1080p30 -> 720p60 -> 720p30) em vez de não
+    // transmitir.
+    // Bitrate adaptativo: se a internet apertar durante a live, o
+    // adaptador da biblioteca percebe a fila de envio enchendo e
+    // baixa o bitrate do vídeo sozinho (e volta a subir quando a
+    // rede melhora), em vez de a live travar/engasgar.
+    private boolean prepareForQuality(String quality, String fpsText) {
         boolean fullHd = "1080".equals(quality);
+        int fps = "30".equals(fpsText) ? 30 : 60;
+        int bitrateKbps = fullHd ? (fps == 60 ? 12000 : 8000)
+                : (fps == 60 ? 6000 : 4500);
         try {
+            // Render forçado na mesma taxa do encoder: sem isso a
+            // captura entrega menos quadros do que o encoder pede e
+            // a live fica pouco fluida mesmo a 60.
+            stream.getGlInterface().setForceRender(true, fps);
             boolean ok = stream.prepareVideo(
                     fullHd ? 1920 : 1280, fullHd ? 1080 : 720,
-                    (fullHd ? 10000 : 4500) * 1000, 30, 2, 0)
+                    bitrateKbps * 1000, fps, 2, 0)
                     && stream.prepareAudio(44100, true, 128 * 1000,
                             false, false);
             if (ok) {
-                preparedQuality = fullHd ? "1080" : "720";
+                preparedConfig = (fullHd ? "1080" : "720") + "/" + fps;
+                // Orçamento total na rede = vídeo + áudio (128 kbps);
+                // o adaptador devolve o total e descontamos o áudio
+                // antes de aplicar no encoder de vídeo. Piso de 1/4
+                // do alvo para a imagem não desmanchar.
+                final int maxWire = bitrateKbps * 1000 + 128 * 1000;
+                bitrateAdapter = new QueueAwareBitrateAdapter(
+                        maxWire, maxWire / 4, adapted -> {
+                    if (stream != null && stream.isStreaming()) {
+                        stream.setVideoBitrateOnFly(Math.max(500 * 1000,
+                                adapted - 128 * 1000));
+                    }
+                });
                 return true;
             }
         } catch (Exception ignored) {
         }
+        if (fullHd && fps == 60) {
+            status = "1080p a 60 quadros não foi aceito neste "
+                    + "aparelho; usando 1080p a 30 quadros.";
+            return prepareForQuality("1080", "30");
+        }
         if (fullHd) {
             status = "1080p não foi aceito neste aparelho; "
-                    + "usando 720p.";
-            return prepareForQuality("720");
+                    + "usando 720p a 60 quadros.";
+            return prepareForQuality("720", "60");
+        }
+        if (fps == 60) {
+            status = "60 quadros não foi aceito neste aparelho; "
+                    + "usando 30 quadros.";
+            return prepareForQuality("720", "30");
         }
         return false;
     }
@@ -469,8 +520,21 @@ public class LiveService extends Service implements ConnectChecker {
         status = "Conectando na plataforma...";
     }
 
+    // Estatísticas de rede a cada segundo: alimentam o bitrate
+    // adaptativo (baixa sozinho se a internet apertar).
+    @Override public void onStreamingStats(StreamingStatsReport report) {
+        QueueAwareBitrateAdapter adapter = bitrateAdapter;
+        if (adapter != null && streaming) {
+            try { adapter.onStreamingStats(report); }
+            catch (Exception ignored) { }
+        }
+    }
+
     @Override public void onConnectionSuccess() {
         streaming = true;
+        if (bitrateAdapter != null) {
+            try { bitrateAdapter.reset(); } catch (Exception ignored) { }
+        }
         startedAt = System.currentTimeMillis();
         status = "Enviando imagem para a plataforma...";
     }

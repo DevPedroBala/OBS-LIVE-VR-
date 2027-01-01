@@ -122,6 +122,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private RadioButton rbAudioExperimental;
     private RadioButton rbQuality720;
     private RadioButton rbQuality1080;
+    private RadioButton rbFps30;
+    private RadioButton rbFps60;
     private RadioButton rbVoiceVolLow;
     private RadioButton rbVoiceVolNormal;
     private RadioButton rbVoiceVolHigh;
@@ -624,10 +626,28 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 prefs.edit().putString("live_quality", liveQuality())
                         .apply());
         startCard.addView(quality);
-        startCard.addView(label("1080p deixa a imagem mais nítida, mas "
-                + "pede internet de envio mais forte (cerca de 10 Mbps "
-                + "só para a live). Se a live travar ou engasgar, "
-                + "volte para 720p.", 14, Color.rgb(255, 214, 90)));
+        startCard.addView(label("Quadros por segundo (fluidez):", 16,
+                Color.WHITE));
+        RadioGroup fpsGroup = new RadioGroup(this);
+        fpsGroup.setOrientation(LinearLayout.HORIZONTAL);
+        rbFps30 = radio("30 quadros");
+        rbFps60 = radio("60 quadros");
+        fpsGroup.addView(rbFps30);
+        fpsGroup.addView(rbFps60);
+        boolean fps60 = !"30".equals(prefs.getString("live_fps", "60"));
+        rbFps60.setChecked(fps60);
+        rbFps30.setChecked(!fps60);
+        fpsGroup.setOnCheckedChangeListener((group, checkedId) ->
+                prefs.edit().putString("live_fps", liveFps()).apply());
+        startCard.addView(fpsGroup);
+        startCard.addView(label("Jogo de tiro fica bem mais liso com "
+                + "60 quadros — o recomendado é 720p com 60 quadros. "
+                + "1080p deixa a imagem mais nítida, mas pede internet "
+                + "de envio mais forte. Se a live travar ou engasgar, "
+                + "baixe a qualidade ou os quadros. Se a internet "
+                + "apertar no meio da live, o aplicativo baixa a "
+                + "qualidade sozinho para não travar.",
+                14, Color.rgb(255, 214, 90)));
         startCard.addView(label("Áudio da live:", 16, Color.WHITE));
         RadioGroup audio = new RadioGroup(this);
         audio.setOrientation(LinearLayout.HORIZONTAL);
@@ -961,7 +981,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
         styleOptionGroup(new RadioButton[]{rbVoiceMale, rbVoiceFemale},
                 Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
-        styleOptionGroup(new RadioButton[]{rbQuality720, rbQuality1080},
+        styleOptionGroup(new RadioButton[]{rbQuality720, rbQuality1080,
+                rbFps30, rbFps60},
                 Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
         styleOptionGroup(new RadioButton[]{rbVoiceVolLow,
                 rbVoiceVolNormal, rbVoiceVolHigh},
@@ -1560,6 +1581,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 ? "1080" : "720";
     }
 
+    private String liveFps() {
+        return rbFps30 != null && rbFps30.isChecked() ? "30" : "60";
+    }
+
     private void applyVoiceGender() {
         String gender = rbVoiceMale != null && rbVoiceMale.isChecked()
                 ? "masculina" : "feminina";
@@ -1594,6 +1619,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .putString("live_privacy", privacy())
                 .putString("audio_mode", audioMode())
                 .putString("live_quality", liveQuality())
+                .putString("live_fps", liveFps())
                 .apply();
         applyVoiceVolume();
     }
@@ -1716,6 +1742,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         svc.putExtra("result_data", data);
         svc.putExtra("audio_mode", audioMode());
         svc.putExtra("live_quality", liveQuality());
+        svc.putExtra("live_fps", liveFps());
         boolean accountLive = false;
         if (requestCode == REQ_CAPTURE_LIVE) {
             String url;
