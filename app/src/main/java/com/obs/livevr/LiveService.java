@@ -68,6 +68,7 @@ public class LiveService extends Service implements ConnectChecker {
     }
     private MediaProjection projection;
     private boolean prepared = false;
+    private String preparedQuality = "720";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<File> segments = new ArrayList<>();
     private File currentSegment;
@@ -92,8 +93,9 @@ public class LiveService extends Service implements ConnectChecker {
             // cancelamento de eco + supressao de ruido ligados
             // (sem isso o chiado/barulhinho de fundo do microfone
             // vai direto para a live), Vozes experimental cru.
-            prepared = stream.prepareVideo(1280, 720, 4500 * 1000, 30, 2, 0)
-                    && stream.prepareAudio(44100, true, 128 * 1000, false, false);
+            preparedQuality = getSharedPreferences("obs_live_vr",
+                    MODE_PRIVATE).getString("live_quality", "720");
+            prepared = prepareForQuality(preparedQuality);
         } catch (Exception e) {
             prepared = false;
         }
@@ -126,6 +128,27 @@ public class LiveService extends Service implements ConnectChecker {
         }
         try {
             if (stream.isStreaming()) stream.stopStream();
+            // Qualidade escolhida na tela Fazer live (720p ou
+            // 1080p): reprepara o encoder antes de começar, sem
+            // mexer em live já andando. Se o replay estava
+            // gravando, para a gravação e ela recomeça depois
+            // (startBufferRecording mais abaixo).
+            String quality = intent.getStringExtra("live_quality");
+            if (quality == null) {
+                quality = getSharedPreferences("obs_live_vr",
+                        MODE_PRIVATE).getString("live_quality", "720");
+            }
+            if (!quality.equals(preparedQuality)) {
+                if (stream.isRecording()) {
+                    try { stream.stopRecord(); } catch (Exception ignored) { }
+                }
+                prepared = prepareForQuality(quality);
+                if (!prepared) {
+                    status = "Este aparelho não aceitou a qualidade "
+                            + "escolhida. Tente 720p.";
+                    return START_NOT_STICKY;
+                }
+            }
             if (projection != null) projection.stop();
             MediaProjectionManager mpm = getSystemService(MediaProjectionManager.class);
             int resultCode = intent.getIntExtra("result_code", 0);
@@ -208,6 +231,34 @@ public class LiveService extends Service implements ConnectChecker {
             streaming = false;
         }
         return START_STICKY;
+    }
+
+    // Prepara vídeo+áudio na qualidade escolhida. 720p é o de
+    // sempre (1280x720, 4,5 Mbps); 1080p é 1920x1080 a 10 Mbps,
+    // dentro do que YouTube/Twitch aceitam e sem pesar demais no
+    // Quest. As duas são 16:9, mesma proporção da captura: nada
+    // estica nem distorce. Se o aparelho recusar 1080p, cai para
+    // 720p em vez de não transmitir.
+    private boolean prepareForQuality(String quality) {
+        boolean fullHd = "1080".equals(quality);
+        try {
+            boolean ok = stream.prepareVideo(
+                    fullHd ? 1920 : 1280, fullHd ? 1080 : 720,
+                    (fullHd ? 10000 : 4500) * 1000, 30, 2, 0)
+                    && stream.prepareAudio(44100, true, 128 * 1000,
+                            false, false);
+            if (ok) {
+                preparedQuality = fullHd ? "1080" : "720";
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        if (fullHd) {
+            status = "1080p não foi aceito neste aparelho; "
+                    + "usando 720p.";
+            return prepareForQuality("720");
+        }
+        return false;
     }
 
     // Troca a fonte de audio ja com o tratamento certo do modo.

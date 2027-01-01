@@ -120,6 +120,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private RadioButton rbAudioMic;
     private RadioButton rbAudioGame;
     private RadioButton rbAudioExperimental;
+    private RadioButton rbQuality720;
+    private RadioButton rbQuality1080;
+    private RadioButton rbVoiceVolLow;
+    private RadioButton rbVoiceVolNormal;
+    private RadioButton rbVoiceVolHigh;
     private EditText etKey;
     private EditText etChannel;
     private EditText etTwitchKey;
@@ -602,7 +607,28 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         pageConta.addView(manualCard);
 
         LinearLayout startCard = card();
-        startCard.addView(section("Áudio e entrar ao vivo"));
+        startCard.addView(section("Qualidade, áudio e entrar ao vivo"));
+        startCard.addView(label("Qualidade da imagem da live:", 16,
+                Color.WHITE));
+        RadioGroup quality = new RadioGroup(this);
+        quality.setOrientation(LinearLayout.HORIZONTAL);
+        rbQuality720 = radio("720p");
+        rbQuality1080 = radio("1080p");
+        quality.addView(rbQuality720);
+        quality.addView(rbQuality1080);
+        boolean fullHd = "1080".equals(prefs.getString("live_quality",
+                "720"));
+        rbQuality1080.setChecked(fullHd);
+        rbQuality720.setChecked(!fullHd);
+        quality.setOnCheckedChangeListener((group, checkedId) ->
+                prefs.edit().putString("live_quality", liveQuality())
+                        .apply());
+        startCard.addView(quality);
+        startCard.addView(label("1080p deixa a imagem mais nítida, mas "
+                + "pede internet de envio mais forte (cerca de 10 Mbps "
+                + "só para a live). Se a live travar ou engasgar, "
+                + "volte para 720p.", 14, Color.rgb(255, 214, 90)));
+        startCard.addView(label("Áudio da live:", 16, Color.WHITE));
         RadioGroup audio = new RadioGroup(this);
         audio.setOrientation(LinearLayout.HORIZONTAL);
         rbAudioMix = radio("Jogo + microfone");
@@ -751,6 +777,24 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbVoiceMale.setChecked(!female);
         voiceGender.setOnCheckedChangeListener((group, checkedId) -> applyVoiceGender());
         voiceOptions.addView(voiceGender);
+        voiceOptions.addView(label("Volume da voz do chat:", 15,
+                Color.LTGRAY));
+        RadioGroup voiceVolume = new RadioGroup(this);
+        voiceVolume.setOrientation(LinearLayout.HORIZONTAL);
+        rbVoiceVolLow = radio("Baixo");
+        rbVoiceVolNormal = radio("Normal");
+        rbVoiceVolHigh = radio("Bem alto");
+        voiceVolume.addView(rbVoiceVolLow);
+        voiceVolume.addView(rbVoiceVolNormal);
+        voiceVolume.addView(rbVoiceVolHigh);
+        String savedVolume = prefs.getString("voice_volume", "alto");
+        rbVoiceVolLow.setChecked("baixo".equals(savedVolume));
+        rbVoiceVolNormal.setChecked("normal".equals(savedVolume));
+        rbVoiceVolHigh.setChecked(!"baixo".equals(savedVolume)
+                && !"normal".equals(savedVolume));
+        voiceVolume.setOnCheckedChangeListener((group, checkedId) ->
+                applyVoiceVolume());
+        voiceOptions.addView(voiceVolume);
         voiceOptions.addView(label("Voz própria do aplicativo, offline "
                 + "(feminina e masculina em português). Na primeira vez "
                 + "baixa cerca de 132 MB e guarda no Quest; depois fala "
@@ -916,6 +960,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         styleOptionGroup(new RadioButton[]{rbChatText, rbChatVoice},
                 Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
         styleOptionGroup(new RadioButton[]{rbVoiceMale, rbVoiceFemale},
+                Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
+        styleOptionGroup(new RadioButton[]{rbQuality720, rbQuality1080},
+                Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
+        styleOptionGroup(new RadioButton[]{rbVoiceVolLow,
+                rbVoiceVolNormal, rbVoiceVolHigh},
                 Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
         refreshPlatform();
         applyChatMode();
@@ -1495,6 +1544,22 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         chatScroll.post(() -> chatScroll.fullScroll(ScrollView.FOCUS_DOWN));
     }
 
+    // Volume da voz do chat: padrão bem alto (pedido do Pedro),
+    // guardado no aparelho. A voz offline lê a preferência ao
+    // falar, então vale também para o botão de ouvir a voz.
+    private void applyVoiceVolume() {
+        String volume = rbVoiceVolLow != null && rbVoiceVolLow.isChecked()
+                ? "baixo"
+                : rbVoiceVolNormal != null && rbVoiceVolNormal.isChecked()
+                ? "normal" : "alto";
+        prefs.edit().putString("voice_volume", volume).apply();
+    }
+
+    private String liveQuality() {
+        return rbQuality1080 != null && rbQuality1080.isChecked()
+                ? "1080" : "720";
+    }
+
     private void applyVoiceGender() {
         String gender = rbVoiceMale != null && rbVoiceMale.isChecked()
                 ? "masculina" : "feminina";
@@ -1528,7 +1593,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .putString("live_thumbnail_uri", thumbnailUri)
                 .putString("live_privacy", privacy())
                 .putString("audio_mode", audioMode())
+                .putString("live_quality", liveQuality())
                 .apply();
+        applyVoiceVolume();
     }
 
     private String audioMode() {
@@ -1648,6 +1715,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         svc.putExtra("result_code", resultCode);
         svc.putExtra("result_data", data);
         svc.putExtra("audio_mode", audioMode());
+        svc.putExtra("live_quality", liveQuality());
         boolean accountLive = false;
         if (requestCode == REQ_CAPTURE_LIVE) {
             String url;
