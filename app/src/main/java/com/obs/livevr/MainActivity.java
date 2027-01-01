@@ -999,9 +999,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .setMessage("No modo texto, a mensagem do chat chega "
                         + "como notificação do Quest por cima do jogo, "
                         + "do YouTube ou de outro aplicativo, com nome "
-                        + "+ mensagem e sem escurecer a tela.
-
-"
+                        + "+ mensagem e sem escurecer a tela.\n\n"
                         + "Para isso, permita as notificações do chat.")
                 .setPositiveButton("Permitir agora",
                         (dialog, which) -> requestNoticePermission(true))
@@ -1062,9 +1060,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .setTitle("Ligar a janelinha por cima?")
                 .setMessage("Aviso: no Quest, essa janelinha aparece "
                         + "com fundo preto atrás e escurece a tela do "
-                        + "jogo (é o sistema, não dá para tirar).
-
-"
+                        + "jogo (é o sistema, não dá para tirar).\n\n"
                         + "O aviso normal, sem escurecer nada, é a "
                         + "notificação do Quest. Ligar a janelinha "
                         + "mesmo assim?")
