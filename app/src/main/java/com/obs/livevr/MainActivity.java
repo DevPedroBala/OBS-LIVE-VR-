@@ -3,19 +3,27 @@ package com.obs.livevr;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.net.Uri;
 import android.media.projection.MediaProjectionManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -32,6 +40,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private static final int REQ_CAPTURE_LIVE = 1001;
     private static final int REQ_CAPTURE_BUFFER = 1002;
     private static final int REQ_MIC = 1003;
+    private static final int REQ_PICK_IMAGE = 1004;
 
     private SharedPreferences prefs;
     private UpdateChecker updater;
@@ -41,6 +50,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private Button btLogout;
     private TextView tvAccount;
     private EditText etTitle;
+    private EditText etDescription;
+    private ImageView ivThumbnail;
+    private TextView tvThumbnail;
+    private TextView tvLiveLink;
+    private TextView tvThumbnailWarning;
+    private Button btCopyLink;
+    private Button btShareLink;
+    private String thumbnailUri = "";
     private RadioButton rbPrivacyPublic;
     private RadioButton rbPrivacyUnlisted;
     private RadioButton rbPrivacyPrivate;
@@ -121,13 +138,70 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         });
         root.addView(btLogout);
 
+        root.addView(section("Sua live no YouTube"));
+        root.addView(label("Nome da live:", 16, Color.WHITE));
         etTitle = new EditText(this);
-        etTitle.setHint("Título da live no YouTube");
+        etTitle.setHint("Nome da live (ex.: Jogando no Meta Quest)");
         etTitle.setTextColor(Color.WHITE);
         etTitle.setHintTextColor(Color.GRAY);
+        etTitle.setTextSize(18);
         etTitle.setText(prefs.getString("live_title",
                 "Live no Meta Quest - OBS Live VR"));
         root.addView(etTitle, matchWrap());
+        root.addView(label("Descrição da live:", 16, Color.WHITE));
+        etDescription = new EditText(this);
+        etDescription.setHint("Descrição da live (pode deixar em branco)");
+        etDescription.setTextColor(Color.WHITE);
+        etDescription.setHintTextColor(Color.GRAY);
+        etDescription.setTextSize(17);
+        etDescription.setMinLines(3);
+        etDescription.setGravity(android.view.Gravity.TOP);
+        etDescription.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        etDescription.setText(prefs.getString("live_description", ""));
+        root.addView(etDescription, matchWrap());
+        TextWatcher saveLiveText = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            @Override public void onTextChanged(CharSequence c, int a, int b, int d) {}
+            @Override public void afterTextChanged(Editable c) {
+                prefs.edit()
+                        .putString("live_title", etTitle.getText().toString().trim())
+                        .putString("live_description",
+                                etDescription.getText().toString().trim())
+                        .apply();
+            }
+        };
+        etTitle.addTextChangedListener(saveLiveText);
+        etDescription.addTextChangedListener(saveLiveText);
+        root.addView(label("Imagem de capa da live:", 16, Color.WHITE));
+        ivThumbnail = new ImageView(this);
+        ivThumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        ivThumbnail.setBackgroundColor(Color.rgb(35, 35, 45));
+        ivThumbnail.setVisibility(android.view.View.GONE);
+        root.addView(ivThumbnail, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 360));
+        tvThumbnail = label("", 15, Color.LTGRAY);
+        root.addView(tvThumbnail);
+        LinearLayout thumbRow = new LinearLayout(this);
+        thumbRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button btPickImage = button("Escolher imagem da capa");
+        btPickImage.setOnClickListener(v -> pickThumbnail());
+        btPickImage.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        thumbRow.addView(btPickImage);
+        Button btRemoveImage = button("Remover imagem");
+        btRemoveImage.setOnClickListener(v -> {
+            thumbnailUri = "";
+            prefs.edit().remove("live_thumbnail_uri").apply();
+            refreshThumbnailPreview();
+        });
+        btRemoveImage.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        thumbRow.addView(btRemoveImage);
+        root.addView(thumbRow);
+        thumbnailUri = prefs.getString("live_thumbnail_uri", "");
+        refreshThumbnailPreview();
+        root.addView(label("Quem pode assistir:", 16, Color.WHITE));
         RadioGroup privacy = new RadioGroup(this);
         privacy.setOrientation(LinearLayout.HORIZONTAL);
         rbPrivacyPublic = radio("Pública");
@@ -141,6 +215,25 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbPrivacyUnlisted.setChecked("unlisted".equals(savedPrivacy));
         rbPrivacyPrivate.setChecked("private".equals(savedPrivacy));
         root.addView(privacy);
+        tvLiveLink = label("", 16, Color.rgb(140, 210, 255));
+        tvLiveLink.setTextIsSelectable(true);
+        root.addView(tvLiveLink);
+        LinearLayout linkRow = new LinearLayout(this);
+        linkRow.setOrientation(LinearLayout.HORIZONTAL);
+        btCopyLink = button("Copiar link da live");
+        btCopyLink.setOnClickListener(v -> copyLiveLink());
+        btCopyLink.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        linkRow.addView(btCopyLink);
+        btShareLink = button("Compartilhar link");
+        btShareLink.setOnClickListener(v -> shareLiveLink());
+        btShareLink.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        linkRow.addView(btShareLink);
+        root.addView(linkRow);
+        tvThumbnailWarning = label("", 15, Color.rgb(255, 200, 90));
+        root.addView(tvThumbnailWarning);
+        refreshLiveLink();
         refreshAccount();
 
         etKey = new EditText(this);
@@ -184,6 +277,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             startService(svc);
             ChatReader.get().stop();
             ytLive.completeBroadcast();
+            refreshLiveLink();
         });
         root.addView(btStop);
 
@@ -405,6 +499,94 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         });
     }
 
+
+    // ---------- capa e link da live ----------
+    private void pickThumbnail() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQ_PICK_IMAGE);
+        } catch (Exception e) {
+            Toast.makeText(this, "Não consegui abrir a galeria de imagens "
+                    + "do Quest.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void refreshThumbnailPreview() {
+        if (ivThumbnail == null || tvThumbnail == null) return;
+        if (thumbnailUri == null || thumbnailUri.isEmpty()) {
+            ivThumbnail.setImageBitmap(null);
+            ivThumbnail.setVisibility(android.view.View.GONE);
+            tvThumbnail.setText("Sem imagem de capa. Você pode iniciar a "
+                    + "live assim mesmo, ou escolher uma imagem.");
+            return;
+        }
+        try {
+            Bitmap bitmap = decodeSampled(Uri.parse(thumbnailUri), 1024);
+            if (bitmap == null) throw new Exception("imagem vazia");
+            ivThumbnail.setImageBitmap(bitmap);
+            ivThumbnail.setVisibility(android.view.View.VISIBLE);
+            tvThumbnail.setText("Imagem de capa escolhida. Ela fica salva "
+                    + "para a próxima live.");
+        } catch (Exception e) {
+            ivThumbnail.setImageBitmap(null);
+            ivThumbnail.setVisibility(android.view.View.GONE);
+            tvThumbnail.setText("Não consegui abrir a imagem salva. "
+                    + "Escolha a imagem de novo.");
+        }
+    }
+
+    private Bitmap decodeSampled(Uri uri, int maxSize) throws Exception {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            BitmapFactory.decodeStream(in, null, bounds);
+        }
+        int sample = 1;
+        while (bounds.outWidth / sample > maxSize
+                || bounds.outHeight / sample > maxSize) {
+            sample *= 2;
+        }
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inSampleSize = sample;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            return BitmapFactory.decodeStream(in, null, options);
+        }
+    }
+
+    private void refreshLiveLink() {
+        if (tvLiveLink == null) return;
+        String url = ytLive.liveUrl();
+        boolean has = !url.isEmpty();
+        tvLiveLink.setText(has
+                ? "Link da sua live: " + url
+                : "O link da live aparece aqui quando ela começar.");
+        if (btCopyLink != null) btCopyLink.setEnabled(has);
+        if (btShareLink != null) btShareLink.setEnabled(has);
+    }
+
+    private void copyLiveLink() {
+        String url = ytLive.liveUrl();
+        if (url.isEmpty()) return;
+        ClipboardManager clipboard =
+                (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("Link da live", url));
+        Toast.makeText(this, "Link da live copiado: " + url,
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void shareLiveLink() {
+        String url = ytLive.liveUrl();
+        if (url.isEmpty()) return;
+        Intent intent = new Intent(Intent.ACTION_SEND);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TEXT, url);
+        startActivity(Intent.createChooser(intent, "Compartilhar link da live"));
+    }
+
     private Button saveButton(String text, int seconds) {
         Button button = button(text);
         button.setOnClickListener(v -> {
@@ -467,6 +649,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .putString("stream_key", etKey.getText().toString().trim())
                 .putString("twitch_channel", etChannel.getText().toString().trim())
                 .putString("live_title", etTitle.getText().toString().trim())
+                .putString("live_description",
+                        etDescription.getText().toString().trim())
+                .putString("live_thumbnail_uri", thumbnailUri)
                 .putString("live_privacy", privacy())
                 .putString("audio_mode", audioMode())
                 .apply();
@@ -489,15 +674,26 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             tvStatus.setText("Criando a live no seu canal do YouTube...");
             String title = etTitle.getText().toString().trim();
             if (title.isEmpty()) title = "Live no Meta Quest - OBS Live VR";
-            ytLive.createBroadcast(title, privacy(),
+            String description = etDescription.getText().toString().trim();
+            tvThumbnailWarning.setText("");
+            ytLive.createBroadcast(title, description, privacy(), thumbnailUri,
                     new YouTubeLive.CreateCallback() {
                         @Override
                         public void onCreated(String rtmpUrl,
                                               String broadcastId,
-                                              String liveChatId) {
+                                              String liveChatId,
+                                              String thumbnailWarning) {
                             runOnUiThread(() -> {
                                 creatingBroadcast = false;
                                 pendingAccountUrl = rtmpUrl;
+                                refreshLiveLink();
+                                if (thumbnailWarning != null
+                                        && !thumbnailWarning.isEmpty()) {
+                                    tvThumbnailWarning.setText(thumbnailWarning);
+                                    Toast.makeText(MainActivity.this,
+                                            thumbnailWarning,
+                                            Toast.LENGTH_LONG).show();
+                                }
                                 requestCapture(REQ_CAPTURE_LIVE);
                             });
                         }
@@ -540,6 +736,22 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_IMAGE) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                Uri uri = data.getData();
+                try {
+                    getContentResolver().takePersistableUriPermission(uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (Exception ignored) {
+                }
+                thumbnailUri = uri.toString();
+                prefs.edit().putString("live_thumbnail_uri", thumbnailUri).apply();
+                refreshThumbnailPreview();
+                Toast.makeText(this, "Imagem de capa escolhida.",
+                        Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if (requestCode != REQ_CAPTURE_LIVE && requestCode != REQ_CAPTURE_BUFFER) return;
         if (resultCode != RESULT_OK || data == null) {
             pendingAccountUrl = null;
@@ -615,6 +827,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     protected void onResume() {
         super.onResume();
         updater.onResume();
+        refreshLiveLink();
         handler.post(tick);
     }
 

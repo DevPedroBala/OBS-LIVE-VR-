@@ -8,7 +8,7 @@ YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
 - **Login com a conta do YouTube** pelo fluxo de código de dispositivo
   (igual às TVs): o app mostra um código, você autoriza em
   google.com/device pelo celular e pronto — a live é criada sozinha no
-  seu canal (título e privacidade escolhidos no app), sem colar chave.
+  seu canal (nome, descrição, imagem de capa e privacidade escolhidos no app; o link da live aparece na tela com botão de copiar/compartilhar), sem colar chave.
   O token fica salvo só no aparelho.
 - Chave de transmissão manual continua como alternativa (salva só no
   aparelho, nunca no GitHub).
@@ -56,7 +56,7 @@ YouTube (na primeira vez pode levar até 24 horas após ativar).
 1. Instale o APK da última Release no Quest.
 2. YouTube: entre com a conta (acima) **ou** cole a chave manual.
    Twitch: cole a chave e o nome do canal para o chat.
-3. Toque em **Iniciar live** e permita a captura de tela. Com a conta
+3. Escolha o nome, a descrição e a imagem de capa da live (ficam salvos para a próxima) e toque em **Iniciar live** e permita a captura de tela. Com a conta
    logada, a transmissão é criada automaticamente e começa quando o
    vídeo chega; ao encerrar no app, ela termina no YouTube também.
 4. Para o replay, toque em **Ativar replay** e depois em
