@@ -28,6 +28,7 @@ import java.util.Locale;
 
 import com.pedro.common.ConnectChecker;
 import com.pedro.encoder.input.audio.CustomAudioEffect;
+import com.pedro.encoder.input.sources.audio.AudioSource;
 import com.pedro.encoder.input.sources.audio.InternalAudioSource;
 import com.pedro.encoder.input.sources.audio.MicrophoneSource;
 import com.pedro.encoder.input.sources.audio.MixAudioSource;
@@ -85,10 +86,12 @@ public class LiveService extends Service implements ConnectChecker {
         // A captura só gera quadros quando a tela muda; força render contínuo.
         stream.getGlInterface().setForceRender(true, 30);
         try {
-            // echoCanceler=false, noiseSuppressor=false explicitos:
-            // nenhum efeito do Android abafando o microfone (no modo
-            // Vozes experimental isso apagaria a voz dos amigos
-            // vindo dos alto-falantes).
+            // Preparo inicial sem efeitos; o tratamento de cada modo
+            // de audio e aplicado na hora de comecar (ver
+            // changeAudioSourceClean): modos normais com
+            // cancelamento de eco + supressao de ruido ligados
+            // (sem isso o chiado/barulhinho de fundo do microfone
+            // vai direto para a live), Vozes experimental cru.
             prepared = stream.prepareVideo(1280, 720, 4500 * 1000, 30, 2, 0)
                     && stream.prepareAudio(44100, true, 128 * 1000, false, false);
         } catch (Exception e) {
@@ -141,9 +144,15 @@ public class LiveService extends Service implements ConnectChecker {
             // por privacidade: nenhum app de live consegue pegá-la
             // direto, nem pedindo esse uso.
             if ("jogo".equals(audio)) {
-                stream.changeAudioSource(new InternalAudioSource(projection, null));
+                // So jogo: sem microfone, sem tratamento.
+                changeAudioSourceClean(new InternalAudioSource(projection, null), false);
             } else if ("microfone".equals(audio)) {
-                stream.changeAudioSource(new MicrophoneSource());
+                // So microfone: cancelamento de eco + supressao de
+                // ruido do Android ligados e gate suave, para o
+                // barulhinho de fundo sumir quando ninguem fala.
+                MicrophoneSource mic = new MicrophoneSource();
+                mic.setAudioEffect(new NoiseGate(200, 700, 0.15f, false));
+                changeAudioSourceClean(mic, true);
             } else if ("experimental".equals(audio)) {
                 // Vozes (experimental): para jogos como ExfilZone, em
                 // que a voz dos amigos nao entra na captura interna.
@@ -160,17 +169,30 @@ public class LiveService extends Service implements ConnectChecker {
                 // - Limiter suave no resultado: segura os picos
                 //   quando o Pedro fala perto do microfone, sem
                 //   estourar/distorcer a live.
+                // - Gate leve (sem supressao do Android, que
+                //   apagaria os amigos): no silencio abaixa o
+                //   barulhinho de fundo amplificado pelo ganho,
+                //   sem fechar de vez para nao perder voz baixa.
                 // Pode dar eco; por isso e opcao separada e rotulada,
                 // nunca o padrao.
                 MixAudioSource mix = new MixAudioSource(projection, null,
                         MediaRecorder.AudioSource.UNPROCESSED);
                 mix.setMicrophoneVolume(2.6f);
                 mix.setInternalVolume(0.55f);
-                mix.setAudioEffect(new SoftLimiter());
-                stream.changeAudioSource(mix);
+                mix.setAudioEffect(new NoiseGate(500, 1600, 0.30f, true));
+                changeAudioSourceClean(mix, false);
             } else {
-                // Padrão: áudio do jogo + microfone juntos.
-                stream.changeAudioSource(new MixAudioSource(projection, null, MediaRecorder.AudioSource.DEFAULT));
+                // Padrão: áudio do jogo + microfone juntos, com
+                // cancelamento de eco + supressao de ruido do
+                // Android ligados (antes iam desligados e o
+                // chiado do microfone aparecia no fundo da live)
+                // e gate suave no resultado: com o jogo tocando ou
+                // o Pedro falando nao mexe; no silencio abaixa o
+                // ruido de fundo.
+                MixAudioSource mix = new MixAudioSource(projection, null,
+                        MediaRecorder.AudioSource.DEFAULT);
+                mix.setAudioEffect(new NoiseGate(250, 900, 0.22f, false));
+                changeAudioSourceClean(mix, true);
             }
             if (bufferOnly) {
                 startBuffer();
@@ -186,6 +208,28 @@ public class LiveService extends Service implements ConnectChecker {
             streaming = false;
         }
         return START_STICKY;
+    }
+
+    // Troca a fonte de audio ja com o tratamento certo do modo.
+    // clean=true liga cancelamento de eco + supressao de ruido do
+    // Android na sessao de gravacao; clean=false deixa cru.
+    // Detalhe da biblioteca: changeAudioSource inicializa a fonte
+    // nova copiando echo/noise da fonte atual, e a fonte so le os
+    // campos ao iniciar a gravacao. Por isso ajusta a atual antes
+    // da troca (vale mesmo se o replay ja estava gravando e a
+    // troca reinicia a fonte na hora) e a nova depois dela.
+    private void changeAudioSourceClean(AudioSource source, boolean clean) {
+        try {
+            AudioSource current = stream.getAudioSource();
+            if (current != null) {
+                current.setEchoCanceler(clean);
+                current.setNoiseSuppressor(clean);
+            }
+        } catch (Exception ignored) {
+        }
+        stream.changeAudioSource(source);
+        source.setEchoCanceler(clean);
+        source.setNoiseSuppressor(clean);
     }
 
     private void startForegroundWithNotification() {
@@ -422,6 +466,83 @@ public class LiveService extends Service implements ConnectChecker {
                     sample = sample < 0 ? -limited : limited;
                     pcmBuffer[i] = (byte) (sample & 0xFF);
                     pcmBuffer[i + 1] = (byte) ((sample >> 8) & 0xFF);
+                }
+            }
+            return pcmBuffer;
+        }
+    }
+
+    // Gate/expansor suave contra o barulhinho de fundo: mede o
+    // nivel (RMS) de cada bloco; abaixo do limiar baixo abaixa o
+    // ganho ate o piso (nunca zero, para nao cortar voz baixa nem
+    // deixar o fundo "respirando"), acima do limiar alto nao mexe
+    // em nada, e entre os dois interpola macio. Envelope com
+    // ataque rapido (nao come o comeco da fala) e soltura lenta
+    // (nao bombeia nas pausas entre palavras); ganho rampado por
+    // amostra para nao dar clique. PCM 16-bit estereo, no proprio
+    // buffer. Com limit=true aplica tambem o limiter suave do
+    // modo Vozes (experimental) depois do gate.
+    static class NoiseGate extends CustomAudioEffect {
+        private final double lowThreshold;
+        private final double highThreshold;
+        private final float floorGain;
+        private final boolean limit;
+        private double envelope = 0;
+        private float gain = 1f;
+
+        NoiseGate(double lowThreshold, double highThreshold,
+                  float floorGain, boolean limit) {
+            this.lowThreshold = lowThreshold;
+            this.highThreshold = highThreshold;
+            this.floorGain = floorGain;
+            this.limit = limit;
+        }
+
+        @Override
+        public byte[] process(byte[] pcmBuffer) {
+            int frames = pcmBuffer.length / 4; // estereo 16-bit
+            if (frames == 0) return pcmBuffer;
+            double sumSquares = 0;
+            for (int i = 0; i + 1 < frames * 4; i += 2) {
+                int sample = (pcmBuffer[i] & 0xFF) | (pcmBuffer[i + 1] << 8);
+                sumSquares += (double) sample * sample;
+            }
+            double rms = Math.sqrt(sumSquares / (frames * 2));
+            // Blocos de ~46 ms: ataque quase imediato, soltura em
+            // algumas centenas de ms.
+            envelope += (rms - envelope) * (rms > envelope ? 0.7 : 0.12);
+            float target;
+            if (envelope <= lowThreshold) {
+                target = floorGain;
+            } else if (envelope >= highThreshold) {
+                target = 1f;
+            } else {
+                double t = (envelope - lowThreshold)
+                        / (highThreshold - lowThreshold);
+                t = t * t * (3 - 2 * t); // smoothstep
+                target = (float) (floorGain + (1f - floorGain) * t);
+            }
+            for (int f = 0; f < frames; f++) {
+                gain += (target - gain) * 0.002f; // rampa ~11 ms
+                for (int ch = 0; ch < 2; ch++) {
+                    int i = f * 4 + ch * 2;
+                    int sample = (pcmBuffer[i] & 0xFF) | (pcmBuffer[i + 1] << 8);
+                    int out = Math.round(sample * gain);
+                    if (limit) {
+                        int abs = Math.abs(out);
+                        if (abs > SoftLimiter.THRESHOLD) {
+                            int limited = SoftLimiter.THRESHOLD
+                                    + (abs - SoftLimiter.THRESHOLD) / 4;
+                            if (limited > SoftLimiter.CEILING) {
+                                limited = SoftLimiter.CEILING;
+                            }
+                            out = out < 0 ? -limited : limited;
+                        }
+                    }
+                    if (out > 32767) out = 32767;
+                    if (out < -32768) out = -32768;
+                    pcmBuffer[i] = (byte) (out & 0xFF);
+                    pcmBuffer[i + 1] = (byte) ((out >> 8) & 0xFF);
                 }
             }
             return pcmBuffer;
