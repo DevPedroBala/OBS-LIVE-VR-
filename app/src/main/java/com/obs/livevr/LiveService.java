@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
 import android.media.projection.MediaProjection;
+import android.media.MediaRecorder;
 import android.media.projection.MediaProjectionManager;
 import android.content.ContentValues;
 import android.net.Uri;
@@ -109,12 +110,12 @@ public class LiveService extends Service implements ConnectChecker {
             stream.changeVideoSource(new ScreenSource(getApplicationContext(), projection));
             String audio = intent.getStringExtra("audio_mode");
             if ("jogo".equals(audio)) {
-                stream.changeAudioSource(new InternalAudioSource(projection));
+                stream.changeAudioSource(new InternalAudioSource(projection, null));
             } else if ("microfone".equals(audio)) {
                 stream.changeAudioSource(new MicrophoneSource());
             } else {
                 // Padrão: áudio do jogo + microfone juntos.
-                stream.changeAudioSource(new MixAudioSource(projection));
+                stream.changeAudioSource(new MixAudioSource(projection, null, MediaRecorder.AudioSource.DEFAULT));
             }
             if (bufferOnly) {
                 startBuffer();
@@ -331,9 +332,6 @@ public class LiveService extends Service implements ConnectChecker {
             if (stream != null && stream.isStreaming()) stream.stopStream();
         } catch (Exception ignored) {
         }
-    }
-
-    @Override public void onNewBitrate(long bitrate) {
     }
 
     @Override public void onDisconnect() {

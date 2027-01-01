@@ -17,7 +17,7 @@ if (b64File.exists()) {
 
 android {
     namespace 'com.obs.livevr'
-    compileSdk 34
+    compileSdk 35
     defaultConfig {
         applicationId 'com.obs.livevr'
         minSdk 29
