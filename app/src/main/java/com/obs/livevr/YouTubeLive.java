@@ -37,6 +37,11 @@ public class YouTubeLive {
     private static final String API_BASE =
             "https://youtube.googleapis.com/youtube/v3/";
 
+    public interface StatusCallback {
+        void onStatus(String message, boolean live);
+    }
+
+    private volatile int watchGeneration;
     private final Context context;
     private final SharedPreferences prefs;
     private final YouTubeAuth auth;
@@ -84,6 +89,9 @@ public class YouTubeLive {
                 JSONObject contentDetails = new JSONObject()
                         .put("enableAutoStart", true)
                         .put("enableAutoStop", true)
+                        // Sem tela de monitoramento: a live pode ir direto
+                        // para o ar, sem parar em "teste"/programada.
+                        .put("enableMonitorStream", false)
                         .put("enableDvr", true)
                         .put("latencyPreference", "low");
                 JSONObject broadcastBody = new JSONObject()
@@ -140,6 +148,7 @@ public class YouTubeLive {
                 prefs.edit()
                         .putString("yt_broadcast_id", broadcastId)
                         .putString("yt_last_broadcast_id", broadcastId)
+                        .putString("yt_stream_id", streamId)
                         .putString("yt_live_chat_id", liveChatId)
                         .apply();
                 String url = address.endsWith("/")
@@ -163,12 +172,124 @@ public class YouTubeLive {
 
     // Encerra a transmissão atual no YouTube (melhor esforço: se falhar, o
     // enableAutoStop encerra sozinho quando o envio parar).
+    public void cancelWatch() {
+        watchGeneration++;
+    }
+
+    // Depois que o envio RTMP começa, acompanha o YouTube até a live entrar
+    // de verdade no ar: espera a imagem chegar (stream ativo), faz a
+    // transição explícita para "live" (passando por "testing" se o YouTube
+    // exigir) e só avisa AO VIVO quando lifeCycleStatus=live.
+    public void watchUntilLive(StatusCallback callback) {
+        final String broadcastId = currentBroadcastId();
+        final String streamId = prefs.getString("yt_stream_id", "");
+        if (broadcastId.isEmpty()) return;
+        final int generation = ++watchGeneration;
+        Thread thread = new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 4 * 60 * 1000L;
+            boolean transitionTried = false;
+            callback.onStatus("Live programada no YouTube, aguardando a "
+                    + "imagem chegar...", false);
+            while (generation == watchGeneration
+                    && System.currentTimeMillis() < deadline) {
+                try {
+                    String token = auth.accessTokenBlocking();
+                    String lifeCycle = broadcastLifeCycle(token, broadcastId);
+                    if ("live".equals(lifeCycle)) {
+                        callback.onStatus("AO VIVO no YouTube de verdade! "
+                                + liveUrl(), true);
+                        return;
+                    }
+                    if ("complete".equals(lifeCycle)
+                            || "revoked".equals(lifeCycle)) {
+                        callback.onStatus("A live foi encerrada no YouTube.",
+                                false);
+                        return;
+                    }
+                    boolean streamActive = streamId.isEmpty()
+                            || "active".equals(streamStatus(token, streamId));
+                    if (streamActive && !transitionTried) {
+                        transitionTried = true;
+                        callback.onStatus("Imagem chegou ao YouTube, "
+                                + "colocando a live no ar...", false);
+                        transitionToLive(token, broadcastId);
+                    } else if (streamActive) {
+                        // Já tentou: se ainda não entrou, tenta de novo
+                        // (pode ter faltado o passo de teste).
+                        transitionToLive(token, broadcastId);
+                    }
+                    Thread.sleep(5000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (Exception e) {
+                    try { Thread.sleep(5000); }
+                    catch (InterruptedException ie) { return; }
+                }
+            }
+            if (generation == watchGeneration) {
+                callback.onStatus("A live ainda está programada no YouTube "
+                        + "e não entrou no ar. Confira a internet do Quest "
+                        + "e tente encerrar e iniciar de novo.", false);
+            }
+        }, "youtube-watch-live");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private String broadcastLifeCycle(String token, String broadcastId)
+            throws Exception {
+        JSONObject json = YouTubeAuth.getJson(API_BASE
+                + "liveBroadcasts?part=status&id=" + broadcastId, token);
+        if (!json.has("items") || json.getJSONArray("items").length() == 0) {
+            return "";
+        }
+        JSONObject status = json.getJSONArray("items").getJSONObject(0)
+                .optJSONObject("status");
+        return status == null ? "" : status.optString("lifeCycleStatus", "");
+    }
+
+    private String streamStatus(String token, String streamId)
+            throws Exception {
+        JSONObject json = YouTubeAuth.getJson(API_BASE
+                + "liveStreams?part=status&id=" + streamId, token);
+        if (!json.has("items") || json.getJSONArray("items").length() == 0) {
+            return "";
+        }
+        JSONObject status = json.getJSONArray("items").getJSONObject(0)
+                .optJSONObject("status");
+        return status == null ? "" : status.optString("streamStatus", "");
+    }
+
+    private void transitionToLive(String token, String broadcastId) {
+        try {
+            JSONObject result = transition(token, broadcastId, "live");
+            if (result.has("error")) {
+                // Alguns canais exigem passar pelo teste antes do ar.
+                transition(token, broadcastId, "testing");
+                Thread.sleep(3000);
+                transition(token, broadcastId, "live");
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private JSONObject transition(String token, String broadcastId,
+                                  String status) throws Exception {
+        return YouTubeAuth.postJson(API_BASE
+                + "liveBroadcasts/transition?broadcastStatus=" + status
+                + "&id=" + broadcastId + "&part=id,status",
+                token, new JSONObject());
+    }
+
     public void completeBroadcast() {
         final String broadcastId = currentBroadcastId();
         if (!broadcastId.isEmpty()) {
             prefs.edit().putString("yt_last_broadcast_id", broadcastId).apply();
         }
+        cancelWatch();
         prefs.edit().remove("yt_broadcast_id").remove("yt_live_chat_id")
+                .remove("yt_stream_id")
                 .apply();
         if (broadcastId.isEmpty() || !auth.isLoggedIn()) return;
         Thread thread = new Thread(() -> {

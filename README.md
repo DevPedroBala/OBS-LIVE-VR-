@@ -57,7 +57,6 @@ YouTube (na primeira vez pode levar até 24 horas após ativar).
 2. YouTube: entre com a conta (acima) **ou** cole a chave manual.
    Twitch: cole a chave e o nome do canal para o chat.
 3. Escolha o nome, a descrição e a imagem de capa da live (ficam salvos para a próxima) e toque em **Iniciar live** e permita a captura de tela. Com a conta
-   logada, a transmissão é criada automaticamente e começa quando o
-   vídeo chega; ao encerrar no app, ela termina no YouTube também.
+   logada, a transmissão é criada automaticamente; o app acompanha o YouTube e só avisa AO VIVO quando ele confirma (se ficar programada, ele coloca no ar sozinho); ao encerrar no app, ela termina no YouTube também.
 4. Para o replay, toque em **Ativar replay** e depois em
    **Salvar 30s / 1 min / 3 min** quando quiser guardar o momento.

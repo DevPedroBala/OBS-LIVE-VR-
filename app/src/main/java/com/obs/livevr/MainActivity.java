@@ -55,6 +55,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private TextView tvThumbnail;
     private TextView tvLiveLink;
     private TextView tvThumbnailWarning;
+    private TextView tvYouTubeStatus;
     private Button btCopyLink;
     private Button btShareLink;
     private String thumbnailUri = "";
@@ -233,6 +234,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         root.addView(linkRow);
         tvThumbnailWarning = label("", 15, Color.rgb(255, 200, 90));
         root.addView(tvThumbnailWarning);
+        tvYouTubeStatus = label("", 17, Color.rgb(140, 255, 170));
+        root.addView(tvYouTubeStatus);
         refreshLiveLink();
         refreshAccount();
 
@@ -277,6 +280,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             startService(svc);
             ChatReader.get().stop();
             ytLive.completeBroadcast();
+            tvYouTubeStatus.setText("Live encerrada.");
             refreshLiveLink();
         });
         root.addView(btStop);
@@ -764,12 +768,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         svc.putExtra("result_code", resultCode);
         svc.putExtra("result_data", data);
         svc.putExtra("audio_mode", audioMode());
+        boolean accountLive = false;
         if (requestCode == REQ_CAPTURE_LIVE) {
             String url;
             if (pendingAccountUrl != null) {
                 // Live criada pela conta: endereço e chave automáticos.
                 url = pendingAccountUrl;
                 pendingAccountUrl = null;
+                accountLive = true;
                 applyChatMode();
                 applyVoiceGender();
                 ChatReader.get().startYouTube(ytAuth,
@@ -787,6 +793,18 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             svc.putExtra("url", url);
         }
         startForegroundService(svc);
+        if (accountLive) {
+            tvYouTubeStatus.setText("Live programada no YouTube, "
+                    + "aguardando a imagem chegar...");
+            ytLive.watchUntilLive((message, live) -> runOnUiThread(() -> {
+                tvYouTubeStatus.setText(message);
+                refreshLiveLink();
+                if (live) {
+                    Toast.makeText(MainActivity.this, message,
+                            Toast.LENGTH_LONG).show();
+                }
+            }));
+        }
     }
 
     private void refreshStatus() {

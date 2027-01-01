@@ -321,7 +321,7 @@ public class LiveService extends Service implements ConnectChecker {
     @Override public void onConnectionSuccess() {
         streaming = true;
         startedAt = System.currentTimeMillis();
-        status = "AO VIVO";
+        status = "Enviando imagem para a plataforma...";
     }
 
     @Override public void onConnectionFailed(String reason) {
