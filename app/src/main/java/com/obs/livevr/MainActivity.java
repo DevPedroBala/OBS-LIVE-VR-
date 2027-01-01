@@ -140,6 +140,20 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private TextView tvTwitchStatus;
     private EditText etTwitchClientId;
     private String pendingTwitchKey;
+    private TextView tvViewers;
+    private TextView tvLastStats;
+    private final android.os.Handler statsHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean statsActive;
+    private long statsStartedAt;
+    private int statsPeakViewers;
+    private int statsBaselineSubs = -1;
+    private int statsLastSubs = -1;
+    private int statsBaselineFollowers = -1;
+    private int statsLastFollowers = -1;
+    private final java.util.Set<String> statsKnownFollowers =
+            new java.util.HashSet<>();
+    private boolean statsFirstPoll;
     private android.view.View ytAccountSection;
     private android.view.View twitchAccountSection;
     private android.view.View tiktokAccountSection;
@@ -768,6 +782,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             if (tvChatMessages != null) {
                 tvChatMessages.setText("Ainda sem mensagens.");
             }
+            finishLiveStats();
             ytLive.completeBroadcast();
             tvYouTubeStatus.setText("Live encerrada.");
             refreshLiveLink();
@@ -776,6 +791,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
         tvStatus = label(LiveService.status, 21, Color.rgb(140, 255, 170));
         startCard.addView(tvStatus);
+        tvViewers = label("", 19, Color.rgb(140, 220, 255));
+        startCard.addView(tvViewers);
+        tvLastStats = label(prefs.getString("last_live_stats", ""), 15,
+                Color.LTGRAY);
+        startCard.addView(tvLastStats);
 
         pageLive.addView(startCard);
 
@@ -1817,6 +1837,216 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         return "mix";
     }
 
+    // ----- Espectadores, alertas e estatisticas da live -----
+
+    private void startLiveStats() {
+        statsActive = true;
+        statsStartedAt = System.currentTimeMillis();
+        statsPeakViewers = 0;
+        statsBaselineSubs = -1;
+        statsLastSubs = -1;
+        statsBaselineFollowers = -1;
+        statsLastFollowers = -1;
+        statsKnownFollowers.clear();
+        statsFirstPoll = true;
+        if (tvViewers != null) {
+            tvViewers.setText("👁  Espectadores: contando...");
+        }
+        statsHandler.removeCallbacks(statsPoll);
+        statsHandler.postDelayed(statsPoll, 15000);
+    }
+
+    private final Runnable statsPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (!statsActive) return;
+            new Thread(() -> pollLiveStats(), "live-stats").start();
+            statsHandler.postDelayed(this, 45000);
+        }
+    };
+
+    // Pergunta as plataformas quantas pessoas assistem e se entrou
+    // inscrito/seguidor novo. A cada 45 segundos, para nao estourar
+    // cota nenhuma. So numero de verdade, medido na API.
+    private void pollLiveStats() {
+        int totalViewers = 0;
+        boolean anyViewers = false;
+        StringBuilder detail = new StringBuilder();
+        try {
+            if (cbYoutube.isChecked() && ytAuth.isLoggedIn()
+                    && ytLive.currentBroadcastId() != null
+                    && !ytLive.currentBroadcastId().isEmpty()) {
+                String token = ytAuth.accessTokenBlocking();
+                org.json.JSONObject video = YouTubeAuth.getJson(
+                        "https://www.googleapis.com/youtube/v3/videos"
+                                + "?part=liveStreamingDetails&id="
+                                + ytLive.currentBroadcastId(), token);
+                org.json.JSONArray items = video.optJSONArray("items");
+                if (items != null && items.length() > 0) {
+                    org.json.JSONObject details = items.optJSONObject(0)
+                            .optJSONObject("liveStreamingDetails");
+                    String concurrent = details == null ? ""
+                            : details.optString("concurrentViewers", "");
+                    if (!concurrent.isEmpty()) {
+                        int viewers = Integer.parseInt(concurrent);
+                        totalViewers += viewers;
+                        anyViewers = true;
+                        detail.append("YouTube ").append(viewers);
+                    }
+                }
+                org.json.JSONObject channel = YouTubeAuth.getJson(
+                        "https://www.googleapis.com/youtube/v3/channels"
+                                + "?part=statistics&mine=true", token);
+                org.json.JSONArray channels = channel.optJSONArray("items");
+                if (channels != null && channels.length() > 0) {
+                    org.json.JSONObject statistics = channels
+                            .optJSONObject(0).optJSONObject("statistics");
+                    String subs = statistics == null ? ""
+                            : statistics.optString("subscriberCount", "");
+                    if (!subs.isEmpty()) {
+                        onSubscriberCount(Integer.parseInt(subs));
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            if (cbTwitch.isChecked() && twitchLoggedIn()) {
+                String token = twitchAuth.accessTokenBlocking();
+                org.json.JSONObject stream = twitchAuth.helixGet(
+                        "/streams?user_id=" + twitchAuth.userId(), token);
+                org.json.JSONArray data = stream == null ? null
+                        : stream.optJSONArray("data");
+                if (data != null && data.length() > 0) {
+                    int viewers = data.optJSONObject(0)
+                            .optInt("viewer_count", 0);
+                    totalViewers += viewers;
+                    anyViewers = true;
+                    if (detail.length() > 0) detail.append("  •  ");
+                    detail.append("Twitch ").append(viewers);
+                }
+                org.json.JSONObject followers = twitchAuth.helixGet(
+                        "/channels/followers?broadcaster_id="
+                                + twitchAuth.userId() + "&first=20", token);
+                if (followers != null && followers.has("total")) {
+                    onFollowerList(followers);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        final int total = totalViewers;
+        final boolean known = anyViewers;
+        final String detailText = detail.toString();
+        statsFirstPoll = false;
+        runOnUiThread(() -> {
+            if (!statsActive || tvViewers == null) return;
+            if (known) {
+                if (total > statsPeakViewers) statsPeakViewers = total;
+                tvViewers.setText("👁  " + total
+                        + (total == 1 ? " pessoa assistindo" : " pessoas assistindo")
+                        + (detailText.isEmpty() ? ""
+                        : "  (" + detailText + ")"));
+            } else {
+                tvViewers.setText("👁  Espectadores: a plataforma ainda "
+                        + "nao liberou o numero (live comecando ou sem "
+                        + "login da conta).");
+            }
+        });
+    }
+
+    // O YouTube nao diz QUEM se inscreveu na hora; o alerta avisa
+    // que o numero subiu, sem inventar nome.
+    private void onSubscriberCount(int subs) {
+        if (statsBaselineSubs < 0) {
+            statsBaselineSubs = subs;
+            statsLastSubs = subs;
+            return;
+        }
+        if (subs > statsLastSubs && !statsFirstPoll) {
+            int gained = subs - statsLastSubs;
+            ChatReader.get().emitAlert("Novo inscrito",
+                    gained == 1
+                            ? "Seu canal ganhou um inscrito novo! Total: "
+                            + subs
+                            : "Seu canal ganhou " + gained
+                            + " inscritos novos! Total: " + subs,
+                    "youtube");
+        }
+        statsLastSubs = subs;
+    }
+
+    private void onFollowerList(org.json.JSONObject followers) {
+        int total = followers.optInt("total", -1);
+        org.json.JSONArray data = followers.optJSONArray("data");
+        if (statsBaselineFollowers < 0) {
+            statsBaselineFollowers = total;
+            statsLastFollowers = total;
+            if (data != null) {
+                for (int i = 0; i < data.length(); i++) {
+                    statsKnownFollowers.add(data.optJSONObject(i)
+                            .optString("user_id"));
+                }
+            }
+            return;
+        }
+        if (data != null && !statsFirstPoll) {
+            for (int i = 0; i < data.length(); i++) {
+                org.json.JSONObject follower = data.optJSONObject(i);
+                String id = follower.optString("user_id");
+                if (!id.isEmpty() && !statsKnownFollowers.contains(id)) {
+                    statsKnownFollowers.add(id);
+                    String name = follower.optString("user_name",
+                            follower.optString("user_login", "Alguem"));
+                    ChatReader.get().emitAlert("Novo seguidor: " + name,
+                            name + " seguiu seu canal na Twitch!",
+                            "twitch");
+                }
+            }
+        }
+        if (total >= 0) statsLastFollowers = total;
+    }
+
+    private void finishLiveStats() {
+        if (!statsActive) return;
+        statsActive = false;
+        statsHandler.removeCallbacks(statsPoll);
+        long minutes = Math.max(0,
+                (System.currentTimeMillis() - statsStartedAt) / 60000);
+        String duration = minutes >= 60
+                ? (minutes / 60) + "h" + (minutes % 60) + "min"
+                : minutes + " min";
+        StringBuilder summary = new StringBuilder();
+        summary.append("Tempo de live: ").append(duration).append("\n");
+        summary.append("Pico de espectadores: ")
+                .append(statsPeakViewers).append("\n");
+        summary.append("Mensagens no chat: ")
+                .append(ChatReader.get().messageCount()).append("\n");
+        if (statsBaselineSubs >= 0 && statsLastSubs >= 0) {
+            summary.append("Novos inscritos no YouTube: ")
+                    .append(Math.max(0, statsLastSubs - statsBaselineSubs))
+                    .append("\n");
+        }
+        if (statsBaselineFollowers >= 0 && statsLastFollowers >= 0) {
+            summary.append("Novos seguidores na Twitch: ")
+                    .append(Math.max(0,
+                            statsLastFollowers - statsBaselineFollowers))
+                    .append("\n");
+        }
+        String text = summary.toString().trim();
+        prefs.edit().putString("last_live_stats",
+                "Ultima live — " + text.replace("\n", "  •  ")).apply();
+        if (tvLastStats != null) {
+            tvLastStats.setText("Ultima live — "
+                    + text.replace("\n", "  •  "));
+        }
+        if (tvViewers != null) tvViewers.setText("");
+        new AlertDialog.Builder(this)
+                .setTitle("Resumo da live")
+                .setMessage(text)
+                .setPositiveButton("Fechar", null)
+                .show();
+    }
+
     private void requestCapture(int requestCode) {
         savePrefs();
         if (requestCode == REQ_CAPTURE_LIVE && useYouTubeAccount()
@@ -2047,6 +2277,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             if (!presence.isEmpty()) {
                 LivePresence.beginMultiple(presence, showInList);
             }
+            startLiveStats();
         }
         startForegroundService(svc);
         if (accountLive) {

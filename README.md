@@ -112,3 +112,8 @@ YouTube (na primeira vez pode levar até 24 horas após ativar).
 ## Login direto da Twitch
 - Botão "Entrar com a conta da Twitch": código em twitch.tv/activate, token só no aparelho, chave automática pela API e título da live enviado do app.
 - A Twitch exige registrar um aplicativo uma vez em dev.twitch.tv e colar o Client ID público na página Conta (configuração única). Segredo nunca entra no app. A chave manual continua como alternativa.
+
+## Espectadores, alertas e resumo da live
+- Contador de espectadores durante a live (YouTube e Twitch somados no multistream), atualizado a cada 45 segundos.
+- Alerta de novo inscrito (YouTube avisa o número, não o nome) e de novo seguidor com nome (Twitch), pelo mesmo caminho do chat: texto ou voz.
+- Ao encerrar, resumo com tempo de live, pico de espectadores, mensagens no chat e novos inscritos/seguidores medidos de verdade.
