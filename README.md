@@ -30,12 +30,12 @@ YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
   plano durante a live, sem voz e **sem escurecer a tela**: nome +
   mensagem completa. É preciso permitir as notificações do chat
   (botão **Permitir notificações do chat** no cartão de chat; o botão
-  **Testar notificação no jogo** agenda um teste em 8 segundos, só da
-  notificação, para conferir dentro do jogo). A posição do aviso é a
-  do próprio Quest. A janelinha flutuante por cima continua como
-  opção desligada por padrão: no Horizon OS ela vira um painel opaco
-  com fundo preto atrás e escurece a tela do jogo, então só ligue se
-  quiser mesmo assim. Sem a permissão, nada trava: banner dentro do
+  **Testar notificação no jogo** agenda um teste em 8 segundos pelo
+  mesmo caminho da live real, para conferir dentro do jogo). A posição do aviso é a
+  do próprio Quest. A antiga "janelinha por cima" foi removida de
+  vez (no Horizon OS ela virava um painel opaco com fundo preto e
+  escurecia a tela do jogo): o aviso é só a notificação, igual no
+  teste e na live real. Sem a permissão, nada trava: banner dentro do
   app + painel **Ver chat** continuam.
   O painel **Ver chat** dentro do app mostra as mensagens rolando (nome
   + mensagem, mais recentes embaixo) nos dois modos, e o botão **Chat

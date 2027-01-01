@@ -110,7 +110,6 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private boolean askedNotifications;
     private TextView tvNoticeStatus;
     private Button btNoticePermission;
-    private Button btOverlayPermission;
     private final ChatNoticeManager.BannerFallback bannerFallback =
             (user, text) -> enqueueChatBanner(user, text);
     // Aviso grande de texto no meio da tela (modo texto): fila de
@@ -545,8 +544,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 requestNoticePermission(true);
                 return;
             }
-            // Teste SO da notificacao de sistema (sem janelinha):
-            // separa os problemas e nao escurece nada.
+            // Teste pelo MESMO caminho da live real (showNotice):
+            // so a notificacao do Quest, sem escurecer nada.
             ChatNoticeManager.get(this).scheduleTestNotice(8);
             Toast.makeText(this, "Teste agendado: entre no jogo agora. "
                     + "Em 8 segundos a notificação de teste chega, "
@@ -554,11 +553,6 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     Toast.LENGTH_LONG).show();
         });
         chatCard.addView(btTestNotice);
-        btOverlayPermission = button(
-                "🪟  Janelinha por cima (opcional): desligada");
-        btOverlayPermission.setOnClickListener(
-                v -> toggleOverlayCard());
-        chatCard.addView(btOverlayPermission);
 
         voiceOptions = new LinearLayout(this);
         ((LinearLayout) voiceOptions).setOrientation(LinearLayout.VERTICAL);
@@ -1041,94 +1035,21 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }
     }
 
-    // Janelinha por cima: OPCIONAL e desligada por padrao. No
-    // Horizon OS ela vira painel opaco com fundo preto atras
-    // (escurece a tela do jogo), por isso so liga se ele quiser,
-    // sabendo disso. O caminho principal e a notificacao.
-    private void toggleOverlayCard() {
-        ChatNoticeManager manager = ChatNoticeManager.get(this);
-        manager.init();
-        if (manager.overlayCardEnabled()) {
-            manager.setOverlayCardEnabled(false);
-            Toast.makeText(this, "Janelinha por cima desligada. "
-                    + "Vale só a notificação do Quest, sem escurecer "
-                    + "a tela.", Toast.LENGTH_LONG).show();
-            refreshNoticeStatus();
-            return;
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("Ligar a janelinha por cima?")
-                .setMessage("Aviso: no Quest, essa janelinha aparece "
-                        + "com fundo preto atrás e escurece a tela do "
-                        + "jogo (é o sistema, não dá para tirar).\n\n"
-                        + "O aviso normal, sem escurecer nada, é a "
-                        + "notificação do Quest. Ligar a janelinha "
-                        + "mesmo assim?")
-                .setPositiveButton("Ligar mesmo assim", (dialog, which) -> {
-                    manager.setOverlayCardEnabled(true);
-                    if (!manager.overlayAllowed()) {
-                        requestOverlayPermission();
-                    }
-                    refreshNoticeStatus();
-                })
-                .setNegativeButton("Não, deixar desligada", null)
-                .show();
-    }
-
-    private void requestOverlayPermission() {
-        if (ChatNoticeManager.get(this).overlayAllowed()) {
-            Toast.makeText(this, "Janelinha do chat por cima já permitida.",
-                    Toast.LENGTH_LONG).show();
-            refreshNoticeStatus();
-            return;
-        }
-        try {
-            Intent intent = new Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(intent);
-            Toast.makeText(this, "Se aparecer a opção, permita "
-                    + "\"exibir sobre outros apps\" para o "
-                    + "OBS Live VR e volte.",
-                    Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            try {
-                startActivity(new Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
-            } catch (Exception e2) {
-                Toast.makeText(this, "Este aparelho não abriu a tela "
-                        + "da janelinha por cima. Sem problema: a "
-                        + "notificação do sistema continua valendo.",
-                        Toast.LENGTH_LONG).show();
-            }
-        }
-    }
-
     private void refreshNoticeStatus() {
         if (tvNoticeStatus == null) return;
         ChatNoticeManager manager = ChatNoticeManager.get(this);
         boolean notices = manager.notificationsAllowed();
-        boolean overlayOn = manager.overlayCardEnabled();
         tvNoticeStatus.setText((notices
                 ? "✓ Notificações permitidas: o aviso chega onde você "
                         + "estiver, sem escurecer a tela."
                 : "✕ Notificações ainda não permitidas: toque no botão "
                         + "de notificações abaixo para o aviso chegar "
                         + "dentro do jogo/outro app.")
-                + (overlayOn
-                ? " Janelinha por cima LIGADA (opcional; no Quest ela "
-                        + "escurece a tela)."
-                : " Janelinha por cima desligada (é assim que não "
-                        + "escurece)."));
+                );
         if (btNoticePermission != null) {
             btNoticePermission.setText(notices
                     ? "🔔  Notificações do chat permitidas ✓"
                     : "🔔  Permitir notificações do chat");
-        }
-        if (btOverlayPermission != null) {
-            btOverlayPermission.setText(overlayOn
-                    ? "🪟  Janelinha por cima (opcional): LIGADA — tocar desliga"
-                    : "🪟  Janelinha por cima (opcional): desligada");
         }
     }
 
