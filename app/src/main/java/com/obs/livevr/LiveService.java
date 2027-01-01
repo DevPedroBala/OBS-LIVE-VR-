@@ -34,14 +34,15 @@ import com.pedro.encoder.input.sources.audio.MicrophoneSource;
 import com.pedro.encoder.input.sources.audio.MixAudioSource;
 import com.pedro.encoder.input.sources.video.NoVideoSource;
 import com.pedro.encoder.input.sources.video.ScreenSource;
-import com.pedro.library.generic.GenericStream;
+import com.pedro.library.multiple.MultiStream;
+import com.pedro.library.multiple.MultiType;
 import com.pedro.library.view.TakePhotoCallback;
 import com.pedro.common.StreamingStatsReport;
 import com.pedro.library.util.QueueAwareBitrateAdapter;
 
 // Serviço em primeiro plano que segura a captura de tela e transmite via RTMP
 // para YouTube ou Twitch, com áudio do jogo + microfone misturados (MixAudioSource).
-public class LiveService extends Service implements ConnectChecker {
+public class LiveService extends Service {
     public static volatile String status = "Pronto para começar.";
     public static volatile boolean streaming = false;
     public static volatile long startedAt = 0;
@@ -54,7 +55,13 @@ public class LiveService extends Service implements ConnectChecker {
     private static final int MAX_SEGMENTS = 7; // 6 completos (3 min) + o atual
 
     private static volatile LiveService instance;
-    private GenericStream stream;
+    // MultiStream: um codificador só enviando para até 3 destinos
+    // RTMP ao mesmo tempo (YouTube, Twitch, TikTok). Se um destino
+    // cair, os outros continuam.
+    private MultiStream stream;
+    private String[] destNames = new String[0];
+    private final boolean[] destLive = new boolean[3];
+    private final String[] destState = new String[3];
 
     // Tira um print do quadro atual da captura (a tela do jogo/live).
     // Usado para a capa automatica da live no YouTube.
@@ -85,7 +92,11 @@ public class LiveService extends Service implements ConnectChecker {
         // tela principal em segundo plano e o Pedro dentro do jogo:
         // so a notificacao de sistema do Quest, sem escurecer nada.
         ChatNoticeManager.get(this).init();
-        stream = new GenericStream(getBaseContext(), this,
+        ConnectChecker[] checkers = new ConnectChecker[]{
+                new DestinationChecker(0), new DestinationChecker(1),
+                new DestinationChecker(2)};
+        stream = new MultiStream(getBaseContext(), checkers,
+                null, null, null,
                 new NoVideoSource(), new MicrophoneSource());
         // A captura só gera quadros quando a tela muda; força render
         // contínuo na taxa escolhida (ajustado em prepareForQuality).
@@ -101,7 +112,7 @@ public class LiveService extends Service implements ConnectChecker {
                     MODE_PRIVATE).getString("live_quality", "720");
             String fps = getSharedPreferences("obs_live_vr",
                     MODE_PRIVATE).getString("live_fps", "60");
-            prepared = prepareForQuality(quality, fps);
+            prepared = prepareForQuality(quality, fps, false);
         } catch (Exception e) {
             prepared = false;
         }
@@ -133,7 +144,7 @@ public class LiveService extends Service implements ConnectChecker {
             return START_NOT_STICKY;
         }
         try {
-            if (stream.isStreaming()) stream.stopStream();
+            stopAllDestinations();
             // Qualidade escolhida na tela Fazer live (720p ou
             // 1080p): reprepara o encoder antes de começar, sem
             // mexer em live já andando. Se o replay estava
@@ -149,11 +160,15 @@ public class LiveService extends Service implements ConnectChecker {
                 fps = getSharedPreferences("obs_live_vr",
                         MODE_PRIVATE).getString("live_fps", "60");
             }
-            if (!(quality + "/" + fps).equals(preparedConfig)) {
+            boolean vertical = intent.getBooleanExtra("vertical", false)
+                    && !bufferOnly;
+            String wantedConfig = quality + "/" + fps
+                    + (vertical ? "/v" : "/h");
+            if (!wantedConfig.equals(preparedConfig)) {
                 if (stream.isRecording()) {
                     try { stream.stopRecord(); } catch (Exception ignored) { }
                 }
-                prepared = prepareForQuality(quality, fps);
+                prepared = prepareForQuality(quality, fps, vertical);
                 if (!prepared) {
                     status = "Este aparelho não aceitou a qualidade "
                             + "escolhida. Tente 720p.";
@@ -232,9 +247,23 @@ public class LiveService extends Service implements ConnectChecker {
                 startBuffer();
                 return START_STICKY;
             }
-            String url = intent.getStringExtra("url");
-            status = "Conectando na plataforma...";
-            stream.startStream(url);
+            String[] urls = intent.getStringArrayExtra("urls");
+            String[] names = intent.getStringArrayExtra("names");
+            if (urls == null || urls.length == 0) {
+                String single = intent.getStringExtra("url");
+                urls = single == null ? new String[0]
+                        : new String[]{single};
+                names = new String[]{"Live"};
+            }
+            destNames = names == null ? new String[0] : names;
+            for (int i = 0; i < 3; i++) {
+                destLive[i] = false;
+                destState[i] = i < urls.length ? "conectando" : null;
+            }
+            updateDestStatus();
+            for (int i = 0; i < urls.length && i < 3; i++) {
+                stream.startStream(MultiType.RTMP, i, urls[i]);
+            }
             // Se o replay estava ligado, ele continua gravando durante a live.
             if (bufferOn && !stream.isRecording()) startBufferRecording();
         } catch (Exception e) {
@@ -261,7 +290,8 @@ public class LiveService extends Service implements ConnectChecker {
     // adaptador da biblioteca percebe a fila de envio enchendo e
     // baixa o bitrate do vídeo sozinho (e volta a subir quando a
     // rede melhora), em vez de a live travar/engasgar.
-    private boolean prepareForQuality(String quality, String fpsText) {
+    private boolean prepareForQuality(String quality, String fpsText,
+                                      boolean vertical) {
         boolean fullHd = "1080".equals(quality);
         int fps = "30".equals(fpsText) ? 30 : 60;
         int bitrateKbps = fullHd ? (fps == 60 ? 12000 : 8000)
@@ -271,13 +301,20 @@ public class LiveService extends Service implements ConnectChecker {
             // captura entrega menos quadros do que o encoder pede e
             // a live fica pouco fluida mesmo a 60.
             stream.getGlInterface().setForceRender(true, fps);
-            boolean ok = stream.prepareVideo(
-                    fullHd ? 1920 : 1280, fullHd ? 1080 : 720,
+            // TikTok sozinho: formato em pe 9:16 (720x1280 ou
+            // 1080x1920). Junto com outras plataformas o codificador
+            // fica deitado 16:9 para todos.
+            int width = vertical ? (fullHd ? 1080 : 720)
+                    : (fullHd ? 1920 : 1280);
+            int height = vertical ? (fullHd ? 1920 : 1280)
+                    : (fullHd ? 1080 : 720);
+            boolean ok = stream.prepareVideo(width, height,
                     bitrateKbps * 1000, fps, 2, 0)
                     && stream.prepareAudio(44100, true, 128 * 1000,
                             false, false);
             if (ok) {
-                preparedConfig = (fullHd ? "1080" : "720") + "/" + fps;
+                preparedConfig = (fullHd ? "1080" : "720") + "/" + fps
+                        + (vertical ? "/v" : "/h");
                 // Orçamento total na rede = vídeo + áudio (128 kbps);
                 // o adaptador devolve o total e descontamos o áudio
                 // antes de aplicar no encoder de vídeo. Piso de 1/4
@@ -297,17 +334,17 @@ public class LiveService extends Service implements ConnectChecker {
         if (fullHd && fps == 60) {
             status = "1080p a 60 quadros não foi aceito neste "
                     + "aparelho; usando 1080p a 30 quadros.";
-            return prepareForQuality("1080", "30");
+            return prepareForQuality("1080", "30", vertical);
         }
         if (fullHd) {
             status = "1080p não foi aceito neste aparelho; "
                     + "usando 720p a 60 quadros.";
-            return prepareForQuality("720", "60");
+            return prepareForQuality("720", "60", vertical);
         }
         if (fps == 60) {
             status = "60 quadros não foi aceito neste aparelho; "
                     + "usando 30 quadros.";
-            return prepareForQuality("720", "30");
+            return prepareForQuality("720", "30", vertical);
         }
         return false;
     }
@@ -487,14 +524,39 @@ public class LiveService extends Service implements ConnectChecker {
         }
     }
 
-    private void stopLive() {
-        try {
-            if (stream != null && stream.isStreaming()) stream.stopStream();
-        } catch (Exception ignored) {
+    private void stopAllDestinations() {
+        if (stream == null) return;
+        for (int i = 0; i < 3; i++) {
+            try {
+                stream.stopStream(MultiType.RTMP, i);
+            } catch (Exception ignored) {
+            }
+            destLive[i] = false;
         }
+    }
+
+    private void stopLive() {
+        stopAllDestinations();
         streaming = false;
         startedAt = 0;
         status = "Live encerrada.";
+    }
+
+    private boolean anyDestLive() {
+        for (boolean live : destLive) if (live) return true;
+        return false;
+    }
+
+    // Estado de cada destino, visivel na tela Fazer live:
+    // "YouTube: ao vivo \u2022 Twitch: conectando".
+    private void updateDestStatus() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < destNames.length && i < 3; i++) {
+            if (destState[i] == null) continue;
+            if (sb.length() > 0) sb.append("  \u2022  ");
+            sb.append(destNames[i]).append(": ").append(destState[i]);
+        }
+        if (sb.length() > 0) status = sb.toString();
     }
 
     @Override
@@ -515,51 +577,80 @@ public class LiveService extends Service implements ConnectChecker {
         return null;
     }
 
-    // ConnectChecker
-    @Override public void onConnectionStarted(String url) {
-        status = "Conectando na plataforma...";
-    }
+    // Um vigia por destino: se uma plataforma cair, so ela para;
+    // as outras continuam ao vivo.
+    private class DestinationChecker implements ConnectChecker {
+        private final int index;
 
-    // Estatísticas de rede a cada segundo: alimentam o bitrate
-    // adaptativo (baixa sozinho se a internet apertar).
-    @Override public void onStreamingStats(StreamingStatsReport report) {
-        QueueAwareBitrateAdapter adapter = bitrateAdapter;
-        if (adapter != null && streaming) {
-            try { adapter.onStreamingStats(report); }
-            catch (Exception ignored) { }
+        DestinationChecker(int index) {
+            this.index = index;
         }
-    }
 
-    @Override public void onConnectionSuccess() {
-        streaming = true;
-        if (bitrateAdapter != null) {
-            try { bitrateAdapter.reset(); } catch (Exception ignored) { }
+        private String name() {
+            return index < destNames.length ? destNames[index] : "Live";
         }
-        startedAt = System.currentTimeMillis();
-        status = "Enviando imagem para a plataforma...";
-    }
 
-    @Override public void onConnectionFailed(String reason) {
-        streaming = false;
-        status = "Falha na conexão: " + reason
-                + " (confira a chave de transmissão e a internet)";
-        try {
-            if (stream != null && stream.isStreaming()) stream.stopStream();
-        } catch (Exception ignored) {
+        @Override public void onConnectionStarted(String url) {
+            destState[index] = "conectando";
+            updateDestStatus();
         }
-    }
 
-    @Override public void onDisconnect() {
-        if (streaming) status = "Conexão encerrada.";
-        streaming = false;
-    }
+        @Override public void onStreamingStats(StreamingStatsReport report) {
+            // Bitrate adaptativo so com um destino: com varios, o
+            // codificador e o mesmo e baixar por causa de um
+            // prejudicaria os outros.
+            QueueAwareBitrateAdapter adapter = bitrateAdapter;
+            if (adapter != null && streaming && destNames.length == 1) {
+                try { adapter.onStreamingStats(report); }
+                catch (Exception ignored) { }
+            }
+        }
 
-    @Override public void onAuthError() {
-        streaming = false;
-        status = "A plataforma recusou a chave de transmissão.";
-    }
+        @Override public void onConnectionSuccess() {
+            destLive[index] = true;
+            destState[index] = "ao vivo";
+            streaming = true;
+            if (startedAt == 0) {
+                startedAt = System.currentTimeMillis();
+            }
+            if (bitrateAdapter != null && destNames.length == 1) {
+                try { bitrateAdapter.reset(); } catch (Exception ignored) { }
+            }
+            updateDestStatus();
+        }
 
-    @Override public void onAuthSuccess() {
+        @Override public void onConnectionFailed(String reason) {
+            destLive[index] = false;
+            destState[index] = "caiu (" + reason
+                    + "; confira a chave e a internet)";
+            try {
+                stream.stopStream(MultiType.RTMP, index);
+            } catch (Exception ignored) {
+            }
+            streaming = anyDestLive();
+            if (!streaming) startedAt = 0;
+            updateDestStatus();
+        }
+
+        @Override public void onDisconnect() {
+            if (destLive[index]) destState[index] = "desconectou";
+            destLive[index] = false;
+            streaming = anyDestLive();
+            if (!streaming && destNames.length > 0) {
+                // Mantem o estado de cada destino na tela.
+                updateDestStatus();
+            }
+        }
+
+        @Override public void onAuthError() {
+            destLive[index] = false;
+            destState[index] = "chave recusada pela plataforma";
+            streaming = anyDestLive();
+            updateDestStatus();
+        }
+
+        @Override public void onAuthSuccess() {
+        }
     }
 
     // Limiter suave (soft-knee) para o modo Vozes (experimental):

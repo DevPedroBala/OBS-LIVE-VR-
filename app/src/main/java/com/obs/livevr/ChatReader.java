@@ -31,7 +31,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 // "Ver chat" mostrar as últimas mesmo se abrir depois.
 public class ChatReader {
     public interface Listener {
-        void onMessage(String user, String text);
+        // platform: "youtube" ou "twitch" (chat dos dois juntos).
+        void onMessage(String user, String text, String platform);
         void onChatStatus(String text);
     }
 
@@ -43,11 +44,24 @@ public class ChatReader {
             new CopyOnWriteArrayList<>();
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private volatile String lastStatus = "";
-    private volatile boolean running = false;
-    private volatile int generation = 0;
-    private Thread thread;
+    private volatile boolean twitchRunning = false;
+    private volatile boolean youtubeRunning = false;
+    private volatile int twitchGeneration = 0;
+    private volatile int youtubeGeneration = 0;
+    private Thread twitchThread;
+    private Thread youtubeThread;
     private Socket socket;
     private volatile HttpURLConnection youtubeConn;
+    // Total de mensagens recebidas nesta live (estatisticas).
+    private volatile int messageCount = 0;
+
+    public int messageCount() {
+        return messageCount;
+    }
+
+    public void resetMessageCount() {
+        messageCount = 0;
+    }
 
     public static synchronized ChatReader get() {
         if (instance == null) instance = new ChatReader();
@@ -63,7 +77,11 @@ public class ChatReader {
     }
 
     public boolean isRunning() {
-        return running;
+        return twitchRunning || youtubeRunning;
+    }
+
+    public boolean isYouTubeRunning() {
+        return youtubeRunning;
     }
 
     // Últimas mensagens ("nome: mensagem"), da mais antiga para a mais
@@ -86,8 +104,7 @@ public class ChatReader {
 
     // ---------- Twitch ----------
     public synchronized void startTwitch(String channelRaw) {
-        stopLocked();
-        clearHistory();
+        stopTwitchLocked();
         final String channel = channelRaw.trim().toLowerCase()
                 .replace("https://www.twitch.tv/", "")
                 .replace("https://twitch.tv/", "")
@@ -97,16 +114,17 @@ public class ChatReader {
                     + "conectar.");
             return;
         }
-        running = true;
-        final int gen = ++generation;
-        thread = new Thread(() -> runTwitch(channel, gen), "twitch-chat");
-        thread.setDaemon(true);
-        thread.start();
+        twitchRunning = true;
+        final int gen = ++twitchGeneration;
+        twitchThread = new Thread(() -> runTwitch(channel, gen),
+                "twitch-chat");
+        twitchThread.setDaemon(true);
+        twitchThread.start();
     }
 
     private void runTwitch(String channel, int gen) {
         long backoff = 5000;
-        while (running && gen == generation) {
+        while (twitchRunning && gen == twitchGeneration) {
             try {
                 socket = new Socket("irc.chat.twitch.tv", 6667);
                 OutputStreamWriter out = new OutputStreamWriter(
@@ -122,7 +140,7 @@ public class ChatReader {
                         + ". As mensagens aparecem no painel Ver chat.");
                 backoff = 5000;
                 String line;
-                while (running && gen == generation
+                while (twitchRunning && gen == twitchGeneration
                         && (line = in.readLine()) != null) {
                     if (line.startsWith("PING")) {
                         out.write("PONG :tmi.twitch.tv\r\n");
@@ -136,12 +154,12 @@ public class ChatReader {
                         String user = line.substring(1, line.indexOf('!'));
                         int colon = line.indexOf(" :", priv);
                         if (colon > 0) {
-                            emitMessage(user, line.substring(colon + 2));
+                            emitMessage(user, line.substring(colon + 2), "twitch");
                         }
                     }
                 }
             } catch (Exception e) {
-                if (!running || gen != generation) break;
+                if (!twitchRunning || gen != twitchGeneration) break;
                 emitStatus("Chat da Twitch desconectou ("
                         + YouTubeAuth.safeMessage(e)
                         + "). Tentando conectar de novo...");
@@ -152,11 +170,11 @@ public class ChatReader {
                 }
                 socket = null;
             }
-            if (!running || gen != generation) break;
+            if (!twitchRunning || gen != twitchGeneration) break;
             if (!sleepQuiet(backoff)) break;
             backoff = Math.min(backoff * 2, 60000);
         }
-        if (gen == generation) running = false;
+        if (gen == twitchGeneration) twitchRunning = false;
     }
 
     // ---------- YouTube ----------
@@ -166,8 +184,7 @@ public class ChatReader {
     // inclusive as escritas pelo próprio canal.
     public synchronized void startYouTube(YouTubeAuth auth,
                                           String liveChatId) {
-        stopLocked();
-        clearHistory();
+        stopYouTubeLocked();
         if (liveChatId == null || liveChatId.isEmpty()) {
             emitStatus("Chat do YouTube desativado: os comentários/chat "
                     + "desta live estão desativados no YouTube. Para "
@@ -176,12 +193,12 @@ public class ChatReader {
                     + "está marcada como conteúdo para crianças).");
             return;
         }
-        running = true;
-        final int gen = ++generation;
-        thread = new Thread(() -> runYouTube(auth, liveChatId, gen),
+        youtubeRunning = true;
+        final int gen = ++youtubeGeneration;
+        youtubeThread = new Thread(() -> runYouTube(auth, liveChatId, gen),
                 "youtube-chat");
-        thread.setDaemon(true);
-        thread.start();
+        youtubeThread.setDaemon(true);
+        youtubeThread.start();
     }
 
     // Estado compartilhado entre o stream e o polling de reserva.
@@ -196,7 +213,7 @@ public class ChatReader {
         YouTubeState state = new YouTubeState();
         long backoff = 2000;
         boolean useStream = true;
-        while (running && gen == generation) {
+        while (youtubeRunning && gen == youtubeGeneration) {
             try {
                 // Token renovado a cada volta: live longa não perde o
                 // chat quando o token de acesso vence.
@@ -204,7 +221,7 @@ public class ChatReader {
                 if (useStream) {
                     boolean ok = runYouTubeStreamOnce(auth, liveChatId,
                             token, state, gen);
-                    if (!running || gen != generation) break;
+                    if (!youtubeRunning || gen != youtubeGeneration) break;
                     if (state.pageToken == null) break; // chat encerrado
                     if (!ok) {
                         // Stream não respondeu como esperado: polling
@@ -227,7 +244,7 @@ public class ChatReader {
                 Thread.currentThread().interrupt();
                 break;
             } catch (Exception e) {
-                if (!running || gen != generation) break;
+                if (!youtubeRunning || gen != youtubeGeneration) break;
                 // Internet/token falhou uma vez não mata o chat: avisa em
                 // português e tenta de novo com espera crescente.
                 emitStatus("Chat do YouTube desconectou ("
@@ -237,7 +254,7 @@ public class ChatReader {
                 backoff = Math.min(backoff * 2, 30000);
             }
         }
-        if (gen == generation) running = false;
+        if (gen == youtubeGeneration) youtubeRunning = false;
     }
 
     private String youtubeUrl(String path, String liveChatId,
@@ -285,7 +302,7 @@ public class ChatReader {
             // Se o servidor fechar rápido demais, espera um pouco para
             // não gastar o limite diário reconectando sem parar.
             long elapsed = System.currentTimeMillis() - startedAt;
-            if (elapsed < 1500 && running && gen == generation) {
+            if (elapsed < 1500 && youtubeRunning && gen == youtubeGeneration) {
                 sleepQuiet(1500 - elapsed);
             }
             if (fatal[0]) {
@@ -406,7 +423,7 @@ public class ChatReader {
                 JSONObject author = item.optJSONObject("authorDetails");
                 String user = author == null ? "alguém"
                         : author.optString("displayName", "alguém");
-                if (!text.isEmpty()) emitMessage(user, text);
+                if (!text.isEmpty()) emitMessage(user, text, "youtube");
             }
             while (state.seen.size() > 1000) {
                 state.seen.remove(state.seen.iterator().next());
@@ -442,7 +459,7 @@ public class ChatReader {
             boolean inString = false;
             boolean escaped = false;
             int ch;
-            while (running && gen == generation
+            while (youtubeRunning && gen == youtubeGeneration
                     && (ch = reader.read()) != -1) {
                 char c = (char) ch;
                 if (current == null) {
@@ -499,32 +516,59 @@ public class ChatReader {
     }
 
     public synchronized void stop() {
-        stopLocked();
+        stopTwitchLocked();
+        stopYouTubeLocked();
     }
 
-    private void stopLocked() {
-        running = false;
-        generation++;
+    private void stopTwitchLocked() {
+        twitchRunning = false;
+        twitchGeneration++;
         try {
             if (socket != null) socket.close();
         } catch (Exception ignored) {
         }
         socket = null;
+        if (twitchThread != null) twitchThread.interrupt();
+        twitchThread = null;
+    }
+
+    private void stopYouTubeLocked() {
+        youtubeRunning = false;
+        youtubeGeneration++;
         try {
             if (youtubeConn != null) youtubeConn.disconnect();
         } catch (Exception ignored) {
         }
         youtubeConn = null;
-        if (thread != null) thread.interrupt();
-        thread = null;
+        if (youtubeThread != null) youtubeThread.interrupt();
+        youtubeThread = null;
     }
 
-    private void emitMessage(String user, String text) {
+    private void emitMessage(String user, String text, String platform) {
+        messageCount++;
+        String label = "twitch".equals(platform) ? "[Twitch] "
+                : "[YouTube] ";
         synchronized (history) {
-            history.addLast(user + ": " + text);
+            history.addLast(label + user + ": " + text);
             while (history.size() > HISTORY_MAX) history.removeFirst();
         }
-        for (Listener listener : listeners) listener.onMessage(user, text);
+        for (Listener listener : listeners) {
+            listener.onMessage(user, text, platform);
+        }
+    }
+
+    // Alerta (novo inscrito/seguidor) pelo mesmo caminho do chat:
+    // painel + texto OU voz, conforme o modo escolhido.
+    public void emitAlert(String title, String text, String platform) {
+        String label = "twitch".equals(platform) ? "[Twitch] "
+                : "[YouTube] ";
+        synchronized (history) {
+            history.addLast(label + title + ": " + text);
+            while (history.size() > HISTORY_MAX) history.removeFirst();
+        }
+        for (Listener listener : listeners) {
+            listener.onMessage(title, text, platform);
+        }
     }
 
     private void emitStatus(String text) {

@@ -126,7 +126,8 @@ public class ChatActivity extends Activity implements ChatReader.Listener {
     }
 
     @Override
-    public void onMessage(String user, String text) {
+    public void onMessage(String user, String text,
+                          String platform) {
         runOnUiThread(() -> {
             log.append(user).append(": ").append(text).append("\n");
             if (log.length() > 6000) {

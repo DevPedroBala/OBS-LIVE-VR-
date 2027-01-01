@@ -120,12 +120,15 @@ public class ChatNoticeManager implements ChatReader.Listener {
     }
 
     @Override
-    public void onMessage(String user, String text) {
+    public void onMessage(String user, String text,
+                          String platform) {
         SharedPreferences prefs = appContext.getSharedPreferences(
                 "obs_live_vr", Context.MODE_PRIVATE);
         boolean voice = "voz".equals(prefs.getString("chat_mode", "texto"));
         if (voice) return; // Modo voz: sem aviso de texto.
-        showNotice(user, text);
+        String label = "twitch".equals(platform) ? " (Twitch)"
+                : "youtube".equals(platform) ? " (YouTube)" : "";
+        showNotice(user + label, text);
     }
 
     @Override

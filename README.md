@@ -103,3 +103,8 @@ YouTube (na primeira vez pode levar até 24 horas após ativar).
    logada, a transmissão é criada automaticamente; o app acompanha o YouTube e só avisa AO VIVO quando ele confirma (se ficar programada, ele coloca no ar sozinho); ao encerrar no app, ela termina no YouTube também.
 4. Para o replay, toque em **Ativar replay** e depois em
    **Salvar 30s / 1 min / 3 min** quando quiser guardar o momento.
+
+## v1.46 — TikTok, live em vários lugares e chat junto
+- TikTok com servidor + chave (a chave muda a cada live e a conta precisa da aprovação do TikTok). Live só no TikTok sai em pé 9:16.
+- Seleção múltipla de plataformas: YouTube + Twitch + TikTok ao mesmo tempo, um codificador só, estado de cada destino na tela; se um cair, os outros continuam.
+- Chat do YouTube e da Twitch juntos no painel, na notificação e na voz, indicando a plataforma.
