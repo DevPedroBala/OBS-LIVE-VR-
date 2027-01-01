@@ -24,22 +24,20 @@ YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
   voltar nas gravações.
 - Chat da live com escolha exclusiva nas configurações: texto na tela OU
   voz de IA lendo as mensagens (voz masculina ou feminina), nunca os dois
-  ao mesmo tempo. No modo **texto**, cada mensagem nova chega como
-  **notificação de sistema do Quest** (canal de importância alta,
-  categoria mensagem, título = nome da pessoa e mensagem completa
-  expandida), ou seja, por cima de onde você estiver — jogo, YouTube ou
-  outro aplicativo — com o OBS Live VR em segundo plano durante a live,
-  sem voz. É preciso permitir as notificações do aplicativo (botão
-  **Permitir notificações do chat** no cartão de chat; o botão **Testar
-  aviso no jogo** agenda um aviso em 8 segundos para conferir dentro do
-  jogo). Como reforço opcional, se a permissão "exibir sobre outros
-  apps" estiver dada (botão **Permitir cartão por cima do jogo**), um
-  cartão grande azul/preto com nome + mensagem também aparece por cima,
-  em fila e sem roubar os controles; dentro de jogo imersivo quem
-  decide se janela 2D de outro app continua visível é o Horizon OS, por
-  isso o caminho principal é a notificação de sistema. Sem as
-  permissões, nada trava: banner grande dentro do app + painel **Ver
-  chat** continuam. No modo **voz**, fala e não mostra aviso de texto.
+  ao mesmo tempo. No modo **texto**, cada mensagem nova chega como uma **janelinha
+  flutuante** por cima de onde você estiver — jogo, YouTube ou outro
+  aplicativo — com o OBS Live VR em segundo plano durante a live, sem
+  voz: só a borda azul e as letras (nome amarelo + mensagem branca
+  grande, com sombra forte), **sem fundo preto** dentro nem fora do
+  cartão e sem escurecer o resto da tela, bem no alto e centralizada
+  para não ficar na frente da arma/mira. É preciso permitir a
+  janelinha por cima (botão **Permitir janelinha do chat por cima** no
+  cartão de chat; o botão **Testar aviso no jogo** agenda um aviso em
+  8 segundos para conferir dentro do jogo). A notificação de sistema
+  do Quest (canal de importância alta, nome + mensagem completa)
+  continua como complemento, mas sozinha ela pode não aparecer dentro
+  do jogo. Sem as permissões, nada trava: banner dentro do app +
+  painel **Ver chat** continuam.
   O painel **Ver chat** dentro do app mostra as mensagens rolando (nome
   + mensagem, mais recentes embaixo) nos dois modos, e o botão **Chat
   flutuante** abre um painel pequeno em janela separada (última
