@@ -24,20 +24,19 @@ YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
   voltar nas gravações.
 - Chat da live com escolha exclusiva nas configurações: texto na tela OU
   voz de IA lendo as mensagens (voz masculina ou feminina), nunca os dois
-  ao mesmo tempo. No modo **texto**, cada mensagem nova chega como uma **janelinha
-  flutuante** por cima de onde você estiver — jogo, YouTube ou outro
-  aplicativo — com o OBS Live VR em segundo plano durante a live, sem
-  voz: só a borda azul e as letras (nome amarelo + mensagem branca
-  grande, com sombra forte), **sem fundo preto** dentro nem fora do
-  cartão e sem escurecer o resto da tela, bem no alto e centralizada
-  para não ficar na frente da arma/mira. É preciso permitir a
-  janelinha por cima (botão **Permitir janelinha do chat por cima** no
-  cartão de chat; o botão **Testar aviso no jogo** agenda um aviso em
-  8 segundos para conferir dentro do jogo). A notificação de sistema
-  do Quest (canal de importância alta, nome + mensagem completa)
-  continua como complemento, mas sozinha ela pode não aparecer dentro
-  do jogo. Sem as permissões, nada trava: banner dentro do app +
-  painel **Ver chat** continuam.
+  ao mesmo tempo. No modo **texto**, cada mensagem nova chega como
+  **notificação do sistema do Quest** por cima de onde você estiver —
+  jogo, YouTube ou outro aplicativo — com o OBS Live VR em segundo
+  plano durante a live, sem voz e **sem escurecer a tela**: nome +
+  mensagem completa. É preciso permitir as notificações do chat
+  (botão **Permitir notificações do chat** no cartão de chat; o botão
+  **Testar notificação no jogo** agenda um teste em 8 segundos, só da
+  notificação, para conferir dentro do jogo). A posição do aviso é a
+  do próprio Quest. A janelinha flutuante por cima continua como
+  opção desligada por padrão: no Horizon OS ela vira um painel opaco
+  com fundo preto atrás e escurece a tela do jogo, então só ligue se
+  quiser mesmo assim. Sem a permissão, nada trava: banner dentro do
+  app + painel **Ver chat** continuam.
   O painel **Ver chat** dentro do app mostra as mensagens rolando (nome
   + mensagem, mais recentes embaixo) nos dois modos, e o botão **Chat
   flutuante** abre um painel pequeno em janela separada (última

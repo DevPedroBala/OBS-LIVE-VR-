@@ -524,9 +524,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         // jogo. Aqui ficam o status das permissoes, os botoes guiados
         // e um teste que chega em 8 segundos (tempo de entrar no jogo).
         chatCard.addView(label("No modo texto, a mensagem chega como "
-                + "janelinha flutuante por cima de onde você estiver, "
-                + "só borda azul e letras, sem fundo preto, bem no alto. Para isso, permita a "
-                + "janelinha por cima.", 15, Color.LTGRAY));
+                + "notificação do sistema do Quest, por cima de onde "
+                + "você estiver (jogo, YouTube, outro app), com nome + "
+                + "mensagem, sem escurecer a tela. Para isso, permita "
+                + "as notificações do chat.", 15, Color.LTGRAY));
         tvNoticeStatus = label("", 15, Color.rgb(255, 214, 90));
         chatCard.addView(tvNoticeStatus);
         btNoticePermission = button("🔔  Permitir notificações do chat");
@@ -534,19 +535,29 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 v -> requestNoticePermission(true));
         chatCard.addView(btNoticePermission);
         Button btTestNotice = button(
-                "🎮  Testar aviso no jogo (chega em 8 segundos)");
+                "🎮  Testar notificação no jogo (chega em 8 segundos)");
         btTestNotice.setOnClickListener(v -> {
             ChatNoticeManager.get(this).init();
+            if (!ChatNoticeManager.get(this).notificationsAllowed()) {
+                Toast.makeText(this, "Primeiro permita as "
+                        + "notificações do chat no botão acima.",
+                        Toast.LENGTH_LONG).show();
+                requestNoticePermission(true);
+                return;
+            }
+            // Teste SO da notificacao de sistema (sem janelinha):
+            // separa os problemas e nao escurece nada.
             ChatNoticeManager.get(this).scheduleTestNotice(8);
             Toast.makeText(this, "Teste agendado: entre no jogo agora. "
-                    + "Em 8 segundos a janelinha de teste chega.",
+                    + "Em 8 segundos a notificação de teste chega, "
+                    + "sem escurecer a tela.",
                     Toast.LENGTH_LONG).show();
         });
         chatCard.addView(btTestNotice);
         btOverlayPermission = button(
-                "🪟  Permitir janelinha do chat por cima");
+                "🪟  Janelinha por cima (opcional): desligada");
         btOverlayPermission.setOnClickListener(
-                v -> requestOverlayPermission());
+                v -> toggleOverlayCard());
         chatCard.addView(btOverlayPermission);
 
         voiceOptions = new LinearLayout(this);
@@ -663,8 +674,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         setContentView(frame);
 
         ChatReader.get().addListener(this);
-        // Aviso global do chat (modo texto): janelinha overlay
-        // por cima de qualquer app + notificacao de complemento, mesmo com
+        // Aviso global do chat (modo texto): notificacao de sistema
+        // por cima de qualquer app, mesmo com
         // este app em segundo plano durante a live.
         ChatNoticeManager.get(this).init();
         ChatNoticeManager.get(this).setBannerFallback(bannerFallback);
@@ -953,10 +964,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     + "masculina ou feminina e toque em Ouvir a voz "
                     + "escolhida."
                     : "Chat por texto: cada mensagem nova chega como "
-                    + "janelinha flutuante por cima de onde você "
+                    + "notificação do Quest por cima de onde você "
                     + "estiver (jogo, YouTube, outro app), com nome + "
-                    + "mensagem, sem voz. Também fica no painel Ver "
-                    + "chat abaixo.");
+                    + "mensagem, sem voz e sem escurecer a tela. "
+                    + "Também fica no painel Ver chat abaixo.");
         }
         if (voice && !VoiceReader.get(this).offlineInstalled()
                 && tvVoiceStatus != null) {
@@ -973,22 +984,27 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     // Ao escolher "Texto na tela", explica uma vez (em portugues
-    // simples) que o aviso chega onde ele estiver e pede a
-    // permissao da janelinha. Negar nao trava nada.
+    // simples) que o aviso chega onde ele estiver como notificacao
+    // do Quest, sem escurecer a tela, e pede a permissao de
+    // notificacao. Negar nao trava nada.
     private void maybePromptNoticePermission() {
-        if (ChatNoticeManager.get(this).overlayAllowed()) return;
-        if (prefs.getBoolean("asked_notice_permission", false)) return;
-        prefs.edit().putBoolean("asked_notice_permission", true).apply();
+        if (ChatNoticeManager.get(this).notificationsAllowed()) return;
+        if (prefs.getBoolean("asked_system_notice_permission", false)) {
+            return;
+        }
+        prefs.edit().putBoolean("asked_system_notice_permission", true)
+                .apply();
         new AlertDialog.Builder(this)
                 .setTitle("Aviso do chat onde você estiver")
                 .setMessage("No modo texto, a mensagem do chat chega "
-                        + "como uma janelinha flutuante por cima do "
-                        + "jogo, do YouTube ou de outro aplicativo: só "
-                        + "a borda azul e as letras, sem fundo preto, bem no alto.\n\n"
-                        + "Para isso, permita a janelinha por cima na "
-                        + "próxima tela.")
+                        + "como notificação do Quest por cima do jogo, "
+                        + "do YouTube ou de outro aplicativo, com nome "
+                        + "+ mensagem e sem escurecer a tela.
+
+"
+                        + "Para isso, permita as notificações do chat.")
                 .setPositiveButton("Permitir agora",
-                        (dialog, which) -> requestOverlayPermission())
+                        (dialog, which) -> requestNoticePermission(true))
                 .setNegativeButton("Agora não", null)
                 .show();
     }
@@ -1027,9 +1043,42 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }
     }
 
-    // Caminho principal: janelinha por cima de outros apps.
-    // No Quest essa tela pode nao existir; se nao abrir, a
-    // ficam a notificacao de sistema e o banner no app.
+    // Janelinha por cima: OPCIONAL e desligada por padrao. No
+    // Horizon OS ela vira painel opaco com fundo preto atras
+    // (escurece a tela do jogo), por isso so liga se ele quiser,
+    // sabendo disso. O caminho principal e a notificacao.
+    private void toggleOverlayCard() {
+        ChatNoticeManager manager = ChatNoticeManager.get(this);
+        manager.init();
+        if (manager.overlayCardEnabled()) {
+            manager.setOverlayCardEnabled(false);
+            Toast.makeText(this, "Janelinha por cima desligada. "
+                    + "Vale só a notificação do Quest, sem escurecer "
+                    + "a tela.", Toast.LENGTH_LONG).show();
+            refreshNoticeStatus();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Ligar a janelinha por cima?")
+                .setMessage("Aviso: no Quest, essa janelinha aparece "
+                        + "com fundo preto atrás e escurece a tela do "
+                        + "jogo (é o sistema, não dá para tirar).
+
+"
+                        + "O aviso normal, sem escurecer nada, é a "
+                        + "notificação do Quest. Ligar a janelinha "
+                        + "mesmo assim?")
+                .setPositiveButton("Ligar mesmo assim", (dialog, which) -> {
+                    manager.setOverlayCardEnabled(true);
+                    if (!manager.overlayAllowed()) {
+                        requestOverlayPermission();
+                    }
+                    refreshNoticeStatus();
+                })
+                .setNegativeButton("Não, deixar desligada", null)
+                .show();
+    }
+
     private void requestOverlayPermission() {
         if (ChatNoticeManager.get(this).overlayAllowed()) {
             Toast.makeText(this, "Janelinha do chat por cima já permitida.",
@@ -1061,30 +1110,29 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
     private void refreshNoticeStatus() {
         if (tvNoticeStatus == null) return;
-        boolean notices = ChatNoticeManager.get(this)
-                .notificationsAllowed();
-        boolean overlay = ChatNoticeManager.get(this).overlayAllowed();
-        tvNoticeStatus.setText((overlay
-                ? "✓ Janelinha por cima permitida: o aviso chega onde "
-                        + "você estiver, só borda azul e letras, sem "
-                        + "fundo preto."
-                : "✕ Janelinha por cima ainda não permitida: toque no "
-                        + "botão da janelinha abaixo para o aviso chegar "
+        ChatNoticeManager manager = ChatNoticeManager.get(this);
+        boolean notices = manager.notificationsAllowed();
+        boolean overlayOn = manager.overlayCardEnabled();
+        tvNoticeStatus.setText((notices
+                ? "✓ Notificações permitidas: o aviso chega onde você "
+                        + "estiver, sem escurecer a tela."
+                : "✕ Notificações ainda não permitidas: toque no botão "
+                        + "de notificações abaixo para o aviso chegar "
                         + "dentro do jogo/outro app.")
-                + (notices
-                ? " Notificação de sistema também permitida "
-                        + "(complemento)."
-                : " Notificação de sistema ainda não permitida "
-                        + "(complemento)."));
+                + (overlayOn
+                ? " Janelinha por cima LIGADA (opcional; no Quest ela "
+                        + "escurece a tela)."
+                : " Janelinha por cima desligada (é assim que não "
+                        + "escurece)."));
         if (btNoticePermission != null) {
             btNoticePermission.setText(notices
                     ? "🔔  Notificações do chat permitidas ✓"
                     : "🔔  Permitir notificações do chat");
         }
         if (btOverlayPermission != null) {
-            btOverlayPermission.setText(overlay
-                    ? "🪟  Janelinha do chat por cima permitida ✓"
-                    : "🪟  Permitir janelinha do chat por cima");
+            btOverlayPermission.setText(overlayOn
+                    ? "🪟  Janelinha por cima (opcional): LIGADA — tocar desliga"
+                    : "🪟  Janelinha por cima (opcional): desligada");
         }
     }
 
@@ -1352,15 +1400,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             // Modo voz: fala, sem notificação/aviso de texto.
             VoiceReader.get(this).speakChat(user, text);
         }
-        // Modo texto: quem avisa e o ChatNoticeManager (janelinha
-        // overlay global + notificacao/banner), escutando o chat
+        // Modo texto: quem avisa e o ChatNoticeManager (notificacao
+        // de sistema do Quest + banner no app), escutando o chat
         // sozinho mesmo com este app em segundo plano.
     }
 
-    // Banner grande dentro do app: fallback do aviso global quando
-    // o janelinha overlay nao esta permitida/disponivel. O aviso que
-    // chega onde o Pedro estiver e a janelinha overlay (e a
-    // notificacao de sistema de complemento).
+    // Banner grande dentro do app: fallback quando ele esta no app.
+    // O aviso que chega onde o Pedro estiver e a notificacao de
+    // sistema do Quest (sem escurecer a tela).
     private void enqueueChatBanner(String user, String text) {
         runOnUiThread(() -> {
             while (chatBannerQueue.size() >= 12) {
