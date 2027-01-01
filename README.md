@@ -37,9 +37,12 @@ YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
   toda a live sem descartar mensagens novas, nem as do próprio canal; se
   os comentários estiverem desativados ou der erro de limite/permissão,
   o app avisa em português no cartão de chat em vez de ficar em
-  silêncio). A voz usa a melhor voz instalada no Quest e diferencia
-  masculina/feminina pela voz ou pelo tom; se o aparelho não tiver voz
-  utilizável, o app avisa em vez de ficar em silêncio.
+  silêncio). A voz é própria do aplicativo e offline (sherpa-onnx +
+  Kokoro, feminina e masculina em português): na primeira vez que o
+  modo voz é ativado, baixa o pacote de vozes (cerca de 132 MB, com
+  progresso na tela) e guarda no Quest — depois fala sem internet,
+  mesmo que o aparelho não tenha motor de voz do sistema (o TTS do
+  sistema fica só como alternativa enquanto as vozes não baixam).
 - Replay buffer igual PS5/Xbox: gravação contínua em segundo plano,
   salvar os últimos 30 segundos, 1 minuto ou 3 minutos na galeria,
   mesmo sem estar em live.

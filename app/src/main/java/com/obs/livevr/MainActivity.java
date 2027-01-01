@@ -511,6 +511,19 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbVoiceMale.setChecked(!female);
         voiceGender.setOnCheckedChangeListener((group, checkedId) -> applyVoiceGender());
         voiceOptions.addView(voiceGender);
+        voiceOptions.addView(label("Voz própria do aplicativo, offline "
+                + "(feminina e masculina em português). Na primeira vez "
+                + "baixa cerca de 132 MB e guarda no Quest; depois fala "
+                + "sem internet, mesmo sem motor de voz do sistema.",
+                14, Color.LTGRAY));
+        Button btDownloadVoice = button("⬇  Baixar as vozes (132 MB)");
+        btDownloadVoice.setOnClickListener(v -> {
+            applyVoiceGender();
+            tvVoiceStatus.setText("Preparando o download das vozes...");
+            VoiceReader.get(this).ensureVoices(message ->
+                    runOnUiThread(() -> tvVoiceStatus.setText(message)));
+        });
+        voiceOptions.addView(btDownloadVoice);
         Button btTestVoice = button("Ouvir a voz escolhida");
         btTestVoice.setOnClickListener(v -> {
             applyVoiceGender();
@@ -863,6 +876,13 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     : "Chat por texto: cada mensagem nova chega como "
                     + "aviso na tela com nome + mensagem (sem voz) e "
                     + "fica no painel Ver chat abaixo.");
+        }
+        if (voice && !VoiceReader.get(this).offlineInstalled()
+                && tvVoiceStatus != null) {
+            // Ativou o modo voz: baixa as vozes proprias uma vez, com
+            // progresso na tela (o Quest pode nao ter voz do sistema).
+            VoiceReader.get(this).ensureVoices(message ->
+                    runOnUiThread(() -> tvVoiceStatus.setText(message)));
         }
         if (!voice) requestChatNotifications();
     }

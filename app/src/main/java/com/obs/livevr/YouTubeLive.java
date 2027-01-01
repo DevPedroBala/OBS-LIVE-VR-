@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -147,8 +148,8 @@ public class YouTubeLive {
 
                 // 3) Liga a transmissão ao ponto de entrada.
                 JSONObject bound = YouTubeAuth.postJson(API_BASE
-                        + "liveBroadcasts/bind?id=" + broadcastId
-                        + "&streamId=" + streamId
+                        + "liveBroadcasts/bind?id=" + enc(broadcastId)
+                        + "&streamId=" + enc(streamId)
                         + "&part=id,contentDetails", token, new JSONObject());
                 if (bound.has("error")) {
                     callback.onError(YouTubeAuth.friendlyError(bound));
@@ -248,10 +249,19 @@ public class YouTubeLive {
         thread.start();
     }
 
+
+    private static String enc(String value) {
+        try {
+            return URLEncoder.encode(value == null ? "" : value, "UTF-8");
+        } catch (Exception e) {
+            return value == null ? "" : value;
+        }
+    }
+
     private String broadcastLifeCycle(String token, String broadcastId)
             throws Exception {
         JSONObject json = YouTubeAuth.getJson(API_BASE
-                + "liveBroadcasts?part=status&id=" + broadcastId, token);
+                + "liveBroadcasts?part=status&id=" + enc(broadcastId), token);
         if (!json.has("items") || json.getJSONArray("items").length() == 0) {
             return "";
         }
@@ -263,7 +273,7 @@ public class YouTubeLive {
     private String streamStatus(String token, String streamId)
             throws Exception {
         JSONObject json = YouTubeAuth.getJson(API_BASE
-                + "liveStreams?part=status&id=" + streamId, token);
+                + "liveStreams?part=status&id=" + enc(streamId), token);
         if (!json.has("items") || json.getJSONArray("items").length() == 0) {
             return "";
         }
@@ -289,7 +299,7 @@ public class YouTubeLive {
                                   String status) throws Exception {
         return YouTubeAuth.postJson(API_BASE
                 + "liveBroadcasts/transition?broadcastStatus=" + status
-                + "&id=" + broadcastId + "&part=id,status",
+                + "&id=" + enc(broadcastId) + "&part=id,status",
                 token, new JSONObject());
     }
 
@@ -309,7 +319,7 @@ public class YouTubeLive {
                 String token = auth.accessTokenBlocking();
                 YouTubeAuth.postJson(API_BASE
                         + "liveBroadcasts/transition?broadcastStatus=complete"
-                        + "&id=" + broadcastId + "&part=id,status",
+                        + "&id=" + enc(broadcastId) + "&part=id,status",
                         token, new JSONObject());
             } catch (Exception ignored) {
             }
@@ -379,7 +389,7 @@ public class YouTubeLive {
                 try {
                     String token = auth.accessTokenBlocking();
                     JSONObject json = YouTubeAuth.getJson(API_BASE
-                            + "liveBroadcasts?part=snippet&id=" + broadcastId,
+                            + "liveBroadcasts?part=snippet&id=" + enc(broadcastId),
                             token);
                     if (json.has("items")
                             && json.getJSONArray("items").length() > 0) {
@@ -433,7 +443,7 @@ public class YouTubeLive {
             HttpURLConnection conn = (HttpURLConnection) new URL(
                     "https://youtube.googleapis.com/upload/youtube/v3/"
                             + "thumbnails/set?uploadType=multipart&videoId="
-                            + broadcastId).openConnection();
+                            + enc(broadcastId)).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(20000);
             conn.setReadTimeout(60000);

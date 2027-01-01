@@ -303,7 +303,16 @@ public class YouTubeAuth {
             text = sb.toString();
         }
         if (text.trim().isEmpty()) return new JSONObject();
-        return new JSONObject(text);
+        try {
+            return new JSONObject(text);
+        } catch (Exception parseError) {
+            // Resposta nao-JSON (ex.: pagina HTML de erro 404 de endereco
+            // errado): avisa em portugues com o codigo HTTP, sem despejar
+            // excecao tecnica na tela. Quem chamou tenta de novo sozinho.
+            throw new Exception("o YouTube respondeu com uma pagina "
+                    + "inesperada (codigo " + status + ") em vez dos dados "
+                    + "do chat");
+        }
     }
 
     // Traduz os erros mais comuns do Google/YouTube para português simples.
