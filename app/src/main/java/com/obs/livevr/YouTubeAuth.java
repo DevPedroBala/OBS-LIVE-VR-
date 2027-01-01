@@ -17,10 +17,17 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 // Login com a conta do YouTube pelo fluxo OAuth 2.0 de dispositivos de
-// entrada limitada (o mesmo das TVs): o app pede um código ao Google,
-// mostra o código e o endereço google.com/device na tela, a pessoa
-// autoriza no celular e o app fica perguntando ao Google até receber o
-// token. O refresh token fica salvo só neste aparelho.
+// entrada limitada (o mesmo das TVs): o app pede um código, mostra o
+// código e o endereço google.com/device na tela, a pessoa autoriza no
+// celular e o app fica perguntando até receber o token. O refresh token
+// fica salvo só neste aparelho.
+//
+// Quem baixa o app não configura nada: o pedido passa pelo servidor do
+// OBS Live VR (GoogleConfig.AUTH_BASE_URL), que guarda o segredo do
+// cliente OAuth e conversa com o Google. Se o servidor ainda não estiver
+// configurado e houver uma credencial manual salva neste aparelho
+// (reserva escondida, segurando o botão de login), o app fala direto com
+// o Google com ela, para não quebrar a conta de quem já usava assim.
 public class YouTubeAuth {
     public interface LoginCallback {
         // Código para mostrar na tela enquanto espera a autorização.
@@ -72,7 +79,13 @@ public class YouTubeAuth {
         prefs.edit()
                 .putString("google_client_id", clientId.trim())
                 .putString("google_client_secret", clientSecret.trim())
+                .putBoolean("auth_manual", true)
                 .apply();
+    }
+
+    // Reserva manual ligada de propósito (segurando o botão de login).
+    public boolean useManualCredential() {
+        return prefs.getBoolean("auth_manual", false) && hasCredential();
     }
 
     // ---------- estado do login ----------
@@ -107,10 +120,30 @@ public class YouTubeAuth {
 
     private void runLogin(LoginCallback callback) {
         try {
-            Map<String, String> form = new LinkedHashMap<>();
-            form.put("client_id", clientId());
-            form.put("scope", GoogleConfig.SCOPE);
-            JSONObject code = postForm(DEVICE_CODE_URL, form);
+            // Primeiro o servidor do aplicativo (sem configuração para a
+            // pessoa). Reserva manual só se ela foi ligada de propósito ou
+            // se o servidor ainda não estiver configurado.
+            boolean viaServer = !useManualCredential();
+            JSONObject code = null;
+            if (viaServer) {
+                try {
+                    code = postToAuthServer("/auth/device-code",
+                            new JSONObject());
+                    if (code.has("error") && hasCredential()) {
+                        viaServer = false;
+                        code = null;
+                    }
+                } catch (Exception serverError) {
+                    if (!hasCredential()) throw serverError;
+                    viaServer = false;
+                }
+            }
+            if (!viaServer) {
+                Map<String, String> form = new LinkedHashMap<>();
+                form.put("client_id", clientId());
+                form.put("scope", GoogleConfig.SCOPE);
+                code = postForm(DEVICE_CODE_URL, form);
+            }
             if (code.has("error")) {
                 callback.onError(friendlyError(code));
                 return;
@@ -126,13 +159,19 @@ public class YouTubeAuth {
 
             while (!loginCancelled && System.currentTimeMillis() < deadline) {
                 Thread.sleep(interval * 1000L);
-                Map<String, String> poll = new LinkedHashMap<>();
-                poll.put("client_id", clientId());
-                poll.put("client_secret", clientSecret());
-                poll.put("device_code", deviceCode);
-                poll.put("grant_type",
-                        "urn:ietf:params:oauth:grant-type:device_code");
-                JSONObject token = postForm(TOKEN_URL, poll);
+                JSONObject token;
+                if (viaServer) {
+                    token = postToAuthServer("/auth/token",
+                            new JSONObject().put("device_code", deviceCode));
+                } else {
+                    Map<String, String> poll = new LinkedHashMap<>();
+                    poll.put("client_id", clientId());
+                    poll.put("client_secret", clientSecret());
+                    poll.put("device_code", deviceCode);
+                    poll.put("grant_type",
+                            "urn:ietf:params:oauth:grant-type:device_code");
+                    token = postForm(TOKEN_URL, poll);
+                }
                 if (token.has("access_token")) {
                     saveTokens(token);
                     String name = fetchChannelName(token.optString("access_token"));
@@ -149,8 +188,10 @@ public class YouTubeAuth {
                     continue;
                 }
                 if ("access_denied".equals(error)) {
-                    callback.onError("A autorização foi recusada no celular. "
-                            + "Toque em entrar de novo e aceite para continuar.");
+                    callback.onError("A autorização foi recusada no celular, "
+                            + "ou esta conta ainda não foi liberada pelo "
+                            + "Google para este aplicativo. Toque em entrar "
+                            + "de novo e aceite para continuar.");
                     return;
                 }
                 if ("expired_token".equals(error)) {
@@ -168,7 +209,7 @@ public class YouTubeAuth {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
-            callback.onError("Não consegui falar com o Google: "
+            callback.onError("Não consegui falar com o servidor de login: "
                     + safeMessage(e) + ". Confira a internet do Quest.");
         }
     }
@@ -197,12 +238,31 @@ public class YouTubeAuth {
         if (refresh.isEmpty()) {
             throw new Exception("Você ainda não entrou com a conta do YouTube.");
         }
-        Map<String, String> form = new LinkedHashMap<>();
-        form.put("client_id", clientId());
-        form.put("client_secret", clientSecret());
-        form.put("refresh_token", refresh);
-        form.put("grant_type", "refresh_token");
-        JSONObject token = postForm(TOKEN_URL, form);
+        JSONObject token = null;
+        if (!useManualCredential()) {
+            try {
+                token = postToAuthServer("/auth/refresh",
+                        new JSONObject().put("refresh_token", refresh));
+            } catch (Exception serverError) {
+                if (!hasCredential()) throw serverError;
+                token = null;
+            }
+            // Servidor ainda não configurado (ou token de outra
+            // credencial): tenta a reserva manual antes de desistir,
+            // para não derrubar a conta de quem já estava conectado.
+            if (token != null && !token.has("access_token")
+                    && hasCredential()) {
+                token = null;
+            }
+        }
+        if (token == null) {
+            Map<String, String> form = new LinkedHashMap<>();
+            form.put("client_id", clientId());
+            form.put("client_secret", clientSecret());
+            form.put("refresh_token", refresh);
+            form.put("grant_type", "refresh_token");
+            token = postForm(TOKEN_URL, form);
+        }
         if (!token.has("access_token")) {
             if ("invalid_grant".equals(token.optString("error"))) {
                 logout();
@@ -239,6 +299,18 @@ public class YouTubeAuth {
     }
 
     // ---------- HTTP simples (sem biblioteca extra) ----------
+    // Servidor de login do aplicativo: recebe só o código/token da pessoa
+    // e devolve a resposta do Google, sem nunca expor o segredo.
+    static JSONObject postToAuthServer(String path, JSONObject json)
+            throws Exception {
+        HttpURLConnection conn = open(GoogleConfig.AUTH_BASE_URL + path,
+                "POST");
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("x-obs-live-vr", "1");
+        writeBody(conn, json.toString());
+        return readJson(conn);
+    }
+
     static JSONObject postForm(String url, Map<String, String> form)
             throws Exception {
         StringBuilder body = new StringBuilder();
@@ -345,10 +417,19 @@ public class YouTubeAuth {
             }
             return "O YouTube respondeu com erro: " + message;
         }
+        if ("configuracao_pendente".equals(error)) {
+            return "O login do YouTube ainda está sendo preparado pelo dono "
+                    + "do aplicativo. Por enquanto, use a chave manual aqui "
+                    + "embaixo para fazer live.";
+        }
+        if ("muitas_tentativas".equals(error)) {
+            return "Muitas tentativas de login seguidas. Espere um minuto "
+                    + "e tente de novo.";
+        }
         if ("invalid_client".equals(error) || "unauthorized_client".equals(error)) {
-            return "A credencial do Google não foi aceita. Confira se o ID e "
-                    + "o segredo colados são da credencial do tipo \"TVs e "
-                    + "dispositivos de entrada limitada\".";
+            return "A credencial do Google não foi aceita pelo servidor de "
+                    + "login. Avise o dono do aplicativo; enquanto isso, a "
+                    + "chave manual continua funcionando.";
         }
         if ("invalid_scope".equals(error)) {
             return "O Google recusou a permissão pedida. Confira a tela de "

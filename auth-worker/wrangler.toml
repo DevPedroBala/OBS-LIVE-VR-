@@ -1,0 +1,10 @@
+name = "obs-live-vr-auth"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+# Os valores abaixo NAO ficam aqui. Eles sao secrets do Worker:
+#   wrangler secret put GOOGLE_CLIENT_ID
+#   wrangler secret put GOOGLE_CLIENT_SECRET
+# Ou, pelo painel da Cloudflare: Workers & Pages > obs-live-vr-auth >
+# Settings > Variables and Secrets > Add > Secret.
