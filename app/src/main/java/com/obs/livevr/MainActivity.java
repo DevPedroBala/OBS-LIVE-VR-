@@ -564,16 +564,13 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         rbAudioGame.setChecked("jogo".equals(audioMode));
         rbAudioExperimental.setChecked("experimental".equals(audioMode));
         startCard.addView(audio);
-        startCard.addView(label("Voz das outras pessoas: a Meta/Android "
-                + "não deixa capturar a voz de ligação/chat de voz de "
-                + "outros apps (limitação da plataforma, acontece em "
-                + "todos os apps de live/gravação). O modo experimental "
-                + "tenta captar essa voz pelos alto-falantes do Quest, "
-                + "com o microfone sem cancelamento: pode dar eco, então "
-                + "teste numa live curta com o volume moderado e volte "
-                + "para Jogo + microfone se ecoar. Outro teste: live com "
-                + "fone/adaptador de áudio USB-C ligado, que em alguns "
-                + "Quest faz a voz das outras pessoas voltar na gravação.",
+        startCard.addView(label("Voz dos amigos (ex.: ExfilZone): selecione "
+                + "Vozes (experimental), use o Quest SEM fone e com o "
+                + "volume bem alto, e fale com os amigos no jogo. O "
+                + "microfone capta a voz deles pelos alto-falantes, com "
+                + "ganho alto e sem cancelamento. Pode dar um pouco de "
+                + "eco do som do jogo; se ecoar demais, volte para "
+                + "Jogo + microfone.",
                 14, Color.rgb(255, 214, 90)));
 
         btStart = button("▶  INICIAR LIVE");
