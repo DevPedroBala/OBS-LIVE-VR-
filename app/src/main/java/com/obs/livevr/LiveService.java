@@ -75,6 +75,10 @@ public class LiveService extends Service implements ConnectChecker {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        // Aviso de chat (modo texto) sai daqui tambem, mesmo com a
+        // tela principal em segundo plano e o Pedro dentro do jogo:
+        // notificacao de sistema por cima do jogo + overlay reforco.
+        ChatNoticeManager.get(this).init();
         stream = new GenericStream(getBaseContext(), this,
                 new NoVideoSource(), new MicrophoneSource());
         // A captura só gera quadros quando a tela muda; força render contínuo.

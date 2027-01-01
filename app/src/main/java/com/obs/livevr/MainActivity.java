@@ -3,10 +3,6 @@ package com.obs.livevr;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -23,6 +19,7 @@ import android.media.projection.MediaProjectionManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -51,7 +48,6 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private static final int REQ_MIC = 1003;
     private static final int REQ_PICK_IMAGE = 1004;
     private static final int REQ_NOTIFICATIONS = 1005;
-    private static final String CHAT_CHANNEL = "chat_live";
 
     private SharedPreferences prefs;
     private UpdateChecker updater;
@@ -112,7 +108,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private TextView tvChatMessages;
     private boolean chatPanelVisible = true;
     private boolean askedNotifications;
-    private int chatNotificationId = 2000;
+    private TextView tvNoticeStatus;
+    private Button btNoticePermission;
+    private Button btOverlayPermission;
+    private final ChatNoticeManager.BannerFallback bannerFallback =
+            (user, text) -> enqueueChatBanner(user, text);
     // Aviso grande de texto no meio da tela (modo texto): fila de
     // mensagens, uma de cada vez, some sozinho.
     private LinearLayout chatBanner;
@@ -515,8 +515,39 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 prefs.getBoolean("voice_on", false) ? "voz" : "texto"));
         rbChatVoice.setChecked(voiceMode);
         rbChatText.setChecked(!voiceMode);
-        chatMode.setOnCheckedChangeListener((group, checkedId) -> applyChatMode());
+        chatMode.setOnCheckedChangeListener(
+                (group, checkedId) -> applyChatMode(true));
         chatCard.addView(chatMode);
+
+        // Aviso na tela do JOGO (modo texto): o caminho principal e a
+        // notificacao de sistema do Quest, que aparece por cima do
+        // jogo. Aqui ficam o status das permissoes, os botoes guiados
+        // e um teste que chega em 8 segundos (tempo de entrar no jogo).
+        chatCard.addView(label("No modo texto, a mensagem chega como "
+                + "notificação do sistema do Quest, por cima do jogo, "
+                + "com nome + mensagem. Para isso, permita as "
+                + "notificações do aplicativo.", 15, Color.LTGRAY));
+        tvNoticeStatus = label("", 15, Color.rgb(255, 214, 90));
+        chatCard.addView(tvNoticeStatus);
+        btNoticePermission = button("🔔  Permitir notificações do chat");
+        btNoticePermission.setOnClickListener(
+                v -> requestNoticePermission(true));
+        chatCard.addView(btNoticePermission);
+        Button btTestNotice = button(
+                "🎮  Testar aviso no jogo (chega em 8 segundos)");
+        btTestNotice.setOnClickListener(v -> {
+            ChatNoticeManager.get(this).init();
+            ChatNoticeManager.get(this).scheduleTestNotice(8);
+            Toast.makeText(this, "Teste agendado: entre no jogo agora. "
+                    + "Em 8 segundos a notificação de teste chega.",
+                    Toast.LENGTH_LONG).show();
+        });
+        chatCard.addView(btTestNotice);
+        btOverlayPermission = button(
+                "🪟  Permitir cartão por cima do jogo (reforço)");
+        btOverlayPermission.setOnClickListener(
+                v -> requestOverlayPermission());
+        chatCard.addView(btOverlayPermission);
 
         voiceOptions = new LinearLayout(this);
         ((LinearLayout) voiceOptions).setOrientation(LinearLayout.VERTICAL);
@@ -632,6 +663,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         setContentView(frame);
 
         ChatReader.get().addListener(this);
+        // Aviso global do chat (modo texto): notificacao de sistema
+        // por cima de qualquer app + overlay de reforco, mesmo com
+        // este app em segundo plano durante a live.
+        ChatNoticeManager.get(this).init();
+        ChatNoticeManager.get(this).setBannerFallback(bannerFallback);
         styleOptionGroup(new RadioButton[]{rbPrivacyPublic,
                 rbPrivacyUnlisted, rbPrivacyPrivate},
                 Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
@@ -895,6 +931,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     private void applyChatMode() {
+        applyChatMode(false);
+    }
+
+    private void applyChatMode(boolean fromUser) {
         boolean voice = chatVoiceMode();
         prefs.edit().putString("chat_mode", voice ? "voz" : "texto")
                 .putBoolean("voice_on", voice).apply();
@@ -912,9 +952,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     + "mostra as mensagens quando você abrir. Escolha "
                     + "masculina ou feminina e toque em Ouvir a voz "
                     + "escolhida."
-                    : "Chat por texto: cada mensagem nova aparece "
-                    + "GRANDE no meio da tela, com nome + mensagem "
-                    + "(sem voz), e fica no painel Ver chat abaixo.");
+                    : "Chat por texto: cada mensagem nova chega como "
+                    + "notificação do sistema por cima de onde você "
+                    + "estiver (jogo, YouTube, outro app), com nome + "
+                    + "mensagem, sem voz. Também fica no painel Ver "
+                    + "chat abaixo.");
         }
         if (voice && !VoiceReader.get(this).offlineInstalled()
                 && tvVoiceStatus != null) {
@@ -923,33 +965,122 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             VoiceReader.get(this).ensureVoices(message ->
                     runOnUiThread(() -> tvVoiceStatus.setText(message)));
         }
-        if (!voice) requestChatNotifications();
+        if (!voice) {
+            ChatNoticeManager.get(this).init();
+            refreshNoticeStatus();
+            if (fromUser) maybePromptNoticePermission();
+        }
     }
 
-    // No modo texto, cada mensagem vira notificação do sistema (além do
-    // aviso na tela e do painel). Pede a permissão uma vez por abertura.
-    private void requestChatNotifications() {
-        createChatChannel();
-        if (askedNotifications) return;
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) {
+    // Ao escolher "Texto na tela", explica uma vez (em portugues
+    // simples) que o aviso chega onde ele estiver e pede a
+    // permissao de notificacao. Negar nao trava nada.
+    private void maybePromptNoticePermission() {
+        if (ChatNoticeManager.get(this).notificationsAllowed()) return;
+        if (prefs.getBoolean("asked_notice_permission", false)) return;
+        prefs.edit().putBoolean("asked_notice_permission", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Aviso do chat onde você estiver")
+                .setMessage("No modo texto, a mensagem do chat chega "
+                        + "como notificação do sistema do Quest, por "
+                        + "cima do jogo, do YouTube ou de outro "
+                        + "aplicativo, com nome + mensagem.\n\n"
+                        + "Para isso, permita as notificações do "
+                        + "OBS Live VR na próxima tela.")
+                .setPositiveButton("Permitir agora",
+                        (dialog, which) -> requestNoticePermission(true))
+                .setNegativeButton("Agora não", null)
+                .show();
+    }
+
+    private void requestNoticePermission(boolean fromButton) {
+        ChatNoticeManager.get(this).init();
+        if (ChatNoticeManager.get(this).notificationsAllowed()) {
+            Toast.makeText(this, "Notificações do chat já permitidas.",
+                    Toast.LENGTH_LONG).show();
+            refreshNoticeStatus();
+            return;
+        }
+        if (!askedNotifications
+                || shouldShowRequestPermissionRationale(
+                        Manifest.permission.POST_NOTIFICATIONS)) {
             askedNotifications = true;
             requestPermissions(new String[]{
                     Manifest.permission.POST_NOTIFICATIONS},
                     REQ_NOTIFICATIONS);
+        } else if (fromButton) {
+            // Ja negou antes: abre a tela de notificacoes do app.
+            try {
+                Intent intent = new Intent(
+                        Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                intent.putExtra(Settings.EXTRA_APP_PACKAGE,
+                        getPackageName());
+                startActivity(intent);
+                Toast.makeText(this, "Ative as notificações do "
+                        + "OBS Live VR nesta tela e volte.",
+                        Toast.LENGTH_LONG).show();
+            } catch (Exception e) {
+                Toast.makeText(this, "Não consegui abrir a tela de "
+                        + "notificações neste aparelho.",
+                        Toast.LENGTH_LONG).show();
+            }
         }
     }
 
-    private void createChatChannel() {
-        NotificationManager nm =
-                getSystemService(NotificationManager.class);
-        if (nm != null && nm.getNotificationChannel(CHAT_CHANNEL) == null) {
-            NotificationChannel channel = new NotificationChannel(
-                    CHAT_CHANNEL, "Mensagens do chat da live",
-                    NotificationManager.IMPORTANCE_HIGH);
-            channel.setDescription("Aviso com nome e mensagem quando "
-                    + "alguém escreve no chat da live (modo texto).");
-            nm.createNotificationChannel(channel);
+    // Reforco opcional: cartao grande por cima de outros apps.
+    // No Quest essa tela pode nao existir; se nao abrir, a
+    // notificacao de sistema continua sendo o caminho principal.
+    private void requestOverlayPermission() {
+        if (ChatNoticeManager.get(this).overlayAllowed()) {
+            Toast.makeText(this, "Cartão por cima do jogo já permitido.",
+                    Toast.LENGTH_LONG).show();
+            refreshNoticeStatus();
+            return;
+        }
+        try {
+            Intent intent = new Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+            Toast.makeText(this, "Se aparecer a opção, permita "
+                    + "\"exibir sobre outros apps\" para o "
+                    + "OBS Live VR e volte.",
+                    Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+            } catch (Exception e2) {
+                Toast.makeText(this, "Este aparelho não abriu a tela "
+                        + "do cartão por cima. Sem problema: a "
+                        + "notificação do sistema continua valendo.",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void refreshNoticeStatus() {
+        if (tvNoticeStatus == null) return;
+        boolean notices = ChatNoticeManager.get(this)
+                .notificationsAllowed();
+        boolean overlay = ChatNoticeManager.get(this).overlayAllowed();
+        tvNoticeStatus.setText((notices
+                ? "✓ Notificações permitidas: o aviso chega por cima "
+                        + "de onde você estiver."
+                : "✕ Notificações ainda não permitidas: sem isso o "
+                        + "aviso não chega dentro do jogo/outro app.")
+                + (overlay
+                ? " Cartão por cima também permitido."
+                : " Cartão por cima (reforço) ainda não permitido."));
+        if (btNoticePermission != null) {
+            btNoticePermission.setText(notices
+                    ? "🔔  Notificações do chat permitidas ✓"
+                    : "🔔  Permitir notificações do chat");
+        }
+        if (btOverlayPermission != null) {
+            btOverlayPermission.setText(overlay
+                    ? "🪟  Cartão por cima do jogo permitido ✓"
+                    : "🪟  Permitir cartão por cima do jogo (reforço)");
         }
     }
 
@@ -1216,53 +1347,24 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         if (voice) {
             // Modo voz: fala, sem notificação/aviso de texto.
             VoiceReader.get(this).speakChat(user, text);
-        } else {
-            // Modo texto: aviso visível nome + mensagem, sem falar.
-            showChatTextNotice(user, text);
         }
+        // Modo texto: quem avisa e o ChatNoticeManager (notificacao
+        // de sistema global + overlay/banner), escutando o chat
+        // sozinho mesmo com este app em segundo plano.
     }
 
-    // Aviso de texto de cada mensagem nova: banner GRANDE no meio da
-    // tela do app (principal, legível jogando) + notificação do
-    // sistema do Quest como complemento. Só no modo texto; no modo
-    // voz quem avisa é a voz, sem aviso de texto.
-    private void showChatTextNotice(String user, String text) {
+    // Banner grande dentro do app: fallback do aviso global quando
+    // o cartao overlay nao esta permitido/disponivel. O aviso que
+    // chega onde o Pedro estiver e a notificacao de sistema (e o
+    // overlay, se permitido), cuidada pelo ChatNoticeManager.
+    private void enqueueChatBanner(String user, String text) {
         runOnUiThread(() -> {
-            // Fila: se chegarem várias, mostra uma de cada vez. Teto
-            // para não atrasar demais em chat muito movimentado.
             while (chatBannerQueue.size() >= 12) {
                 chatBannerQueue.pollFirst();
             }
             chatBannerQueue.addLast(new String[]{user, text});
             showNextChatBanner();
         });
-        try {
-            createChatChannel();
-            NotificationManager nm =
-                    getSystemService(NotificationManager.class);
-            if (nm == null) return;
-            Intent open = new Intent(this, ChatActivity.class);
-            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                    | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-                    | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
-            PendingIntent pending = PendingIntent.getActivity(this, 0, open,
-                    PendingIntent.FLAG_UPDATE_CURRENT
-                            | PendingIntent.FLAG_IMMUTABLE);
-            Notification notification = new Notification.Builder(
-                    this, CHAT_CHANNEL)
-                    .setSmallIcon(android.R.drawable.sym_action_chat)
-                    .setContentTitle("💬 " + user)
-                    .setContentText(text)
-                    .setStyle(new Notification.BigTextStyle()
-                            .bigText(user + ": " + text))
-                    .setContentIntent(pending)
-                    .setAutoCancel(true)
-                    .build();
-            nm.notify(chatNotificationId++, notification);
-        } catch (Exception ignored) {
-            // Sem permissão de notificação, o aviso na tela e o painel
-            // Ver chat continuam funcionando.
-        }
     }
 
     // Cartão grande do aviso de texto: nome em destaque + mensagem em
@@ -1323,6 +1425,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         super.onResume();
         updater.onResume();
         refreshLiveLink();
+        refreshNoticeStatus();
         handler.post(tick);
     }
 
@@ -1335,6 +1438,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(hideChatBanner);
+        ChatNoticeManager.get(this).clearBannerFallback(bannerFallback);
         ChatReader.get().removeListener(this);
         updater.unregister();
         super.onDestroy();
