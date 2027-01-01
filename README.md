@@ -48,7 +48,11 @@ YouTube ou Twitch, direto do aparelho, sem PC no meio. TikTok: em breve.
   desativados ou der erro de limite/permissão, o app avisa em português
   no cartão de chat em vez de ficar em silêncio). A voz é própria do
   aplicativo e offline (sherpa-onnx + Kokoro, feminina e masculina em
-  português): na primeira vez que o modo voz é ativado, baixa o pacote
+  português): ela fala o nome de quem escreveu, faz uma pausinha e lê a
+  mensagem inteira um pouco mais devagar, quebrada em pedaços curtos
+  para mensagem maior não sumir; o chat do YouTube chega pela conexão
+  de baixa latência do YouTube (streamList), sem esperar o polling de
+  5 segundos. Na primeira vez que o modo voz é ativado, baixa o pacote
   de vozes (cerca de 132 MB, com progresso na tela) e guarda no Quest —
   depois fala sem internet, mesmo que o aparelho não tenha motor de voz
   do sistema (o TTS do sistema fica só como alternativa enquanto as

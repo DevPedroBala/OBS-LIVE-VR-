@@ -30,7 +30,11 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 // Voz propria do aplicativo, offline, para o Quest sem motor de voz do
 // sistema: sherpa-onnx + Kokoro (vozes pt-BR pf_dora feminina e pm_alex
@@ -60,9 +64,54 @@ public class OfflineVoice {
     private OfflineTts tts;
     private volatile boolean downloading = false;
     private volatile boolean speaking = false;
-    private final LinkedBlockingQueue<String[]> queue =
+    private volatile int generation = 0;
+    private final AtomicBoolean warming = new AtomicBoolean(false);
+    private final Object generateLock = new Object();
+    private final LinkedBlockingQueue<Job> queue =
             new LinkedBlockingQueue<>();
     private Thread worker;
+
+    // Um trabalho de fala: partes de texto (pedaços curtos) com pausa
+    // opcional depois de cada parte. Quebrar em pedaços evita que uma
+    // mensagem maior trave/suma na síntese e permite começar a falar o
+    // primeiro pedaço enquanto os próximos ainda estão sendo gerados.
+    private static class Part {
+        final String text;
+        final int pauseAfterMs;
+        Part(String text, int pauseAfterMs) {
+            this.text = text;
+            this.pauseAfterMs = pauseAfterMs;
+        }
+    }
+
+    private static class Job {
+        final List<Part> parts;
+        final boolean male;
+        Job(List<Part> parts, boolean male) {
+            this.parts = parts;
+            this.male = male;
+        }
+    }
+
+    private static class AudioPart {
+        final float[] samples; // null = só pausa (silêncio)
+        final int sampleRate;
+        final int pauseMs;
+        final boolean end;
+        AudioPart(float[] samples, int sampleRate, int pauseMs) {
+            this.samples = samples;
+            this.sampleRate = sampleRate;
+            this.pauseMs = pauseMs;
+            this.end = false;
+        }
+        private AudioPart() {
+            this.samples = null;
+            this.sampleRate = 0;
+            this.pauseMs = 0;
+            this.end = true;
+        }
+        static AudioPart end() { return new AudioPart(); }
+    }
 
     OfflineVoice(Context context) {
         this.context = context.getApplicationContext();
@@ -208,11 +257,54 @@ public class OfflineVoice {
         }
     }
 
+    // Aquece o modelo (carrega os ~100 MB e gera um som curto) fora da
+    // hora da mensagem, para a primeira fala não pagar esse custo.
+    public void warmUp() {
+        if (!isInstalled() || !warming.compareAndSet(false, true)) return;
+        Thread thread = new Thread(() -> {
+            try {
+                synchronized (generateLock) {
+                    tts().generate("Oi.", SID_FEMALE, 1.0f);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                warming.set(false);
+            }
+        }, "voz-aquecendo");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     // Fala o texto com a voz escolhida, em fila (uma mensagem de cada
-    // vez). So chamar com as vozes ja baixadas.
+    // vez), quebrando em pedaços curtos. Só chamar com as vozes já
+    // baixadas.
     public synchronized void speak(String text, boolean male,
                                    StatusCallback callback) {
-        queue.offer(new String[]{text, male ? "m" : "f"});
+        List<Part> parts = new ArrayList<>();
+        for (String chunk : splitChunks(text)) {
+            parts.add(new Part(chunk, 120));
+        }
+        enqueue(new Job(parts, male), callback);
+    }
+
+    // Fala uma mensagem do chat do jeito que o Pedro pediu: nome +
+    // "falou", pausa de cerca de 1 segundo, e só então a mensagem, um
+    // pouco mais devagar. A mensagem vai em pedaços curtos e nenhum
+    // pedaço é pulado.
+    public synchronized void speakChat(String user, String text,
+                                       boolean male) {
+        List<Part> parts = new ArrayList<>();
+        String intro = cleanName(user) + " falou.";
+        parts.add(new Part(intro, 900));
+        for (String chunk : splitChunks(text)) {
+            parts.add(new Part(chunk, 120));
+        }
+        enqueue(new Job(parts, male), null);
+    }
+
+    private void enqueue(Job job, StatusCallback callback) {
+        if (job.parts.isEmpty()) return;
+        queue.offer(job);
         if (worker == null || !worker.isAlive()) {
             worker = new Thread(this::runQueue, "voz-falando");
             worker.setDaemon(true);
@@ -220,34 +312,296 @@ public class OfflineVoice {
         }
         if (callback != null) {
             callback.onStatus("Falando com a voz "
-                    + (male ? "masculina" : "feminina")
+                    + (job.male ? "masculina" : "feminina")
                     + " do aplicativo. Se não ouvir, aumente o volume "
                     + "do Quest.");
         }
     }
 
     public void stop() {
+        generation++;
         queue.clear();
         speaking = false;
     }
 
     private void runQueue() {
         while (true) {
-            String[] item;
+            Job job;
             try {
-                item = queue.take();
+                job = queue.take();
             } catch (InterruptedException e) {
                 return;
             }
+            int gen = generation;
             try {
                 speaking = true;
-                speakNow(item[0], "m".equals(item[1]));
+                playJob(job, gen);
             } catch (Exception ignored) {
                 // Uma mensagem que falha nao mata a fila das proximas.
             } finally {
                 speaking = false;
             }
         }
+    }
+
+    // Pipeline: uma thread gera os pedaços de áudio e outra toca. Assim
+    // a fala começa logo no primeiro pedaço (o nome) e, enquanto ele
+    // toca e vem a pausa, o pedaço seguinte já está sendo gerado.
+    private void playJob(Job job, int gen) throws InterruptedException {
+        LinkedBlockingQueue<AudioPart> audio = new LinkedBlockingQueue<>();
+        Thread producer = new Thread(() -> {
+            try {
+                for (Part part : job.parts) {
+                    if (gen != generation) return;
+                    generatePart(part.text, job.male, gen, audio);
+                    if (part.pauseAfterMs > 0) {
+                        audio.offer(new AudioPart(null, 24000,
+                                part.pauseAfterMs));
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                audio.offer(AudioPart.end());
+            }
+        }, "voz-gerando");
+        producer.setDaemon(true);
+        producer.start();
+
+        AudioTrack track = null;
+        int trackRate = 0;
+        long framesWritten = 0;
+        try {
+            while (gen == generation) {
+                AudioPart part = audio.take();
+                if (part.end) break;
+                int rate = part.sampleRate > 0 ? part.sampleRate : 24000;
+                if (track == null || rate != trackRate) {
+                    if (track != null) {
+                        waitPlayback(track, framesWritten, gen);
+                        track.stop();
+                        track.release();
+                        framesWritten = 0;
+                    }
+                    track = newTrack(rate);
+                    trackRate = rate;
+                    track.play();
+                }
+                if (part.samples != null && part.samples.length > 0) {
+                    framesWritten += writeSamples(track, part.samples, gen);
+                }
+                if (part.pauseMs > 0) {
+                    framesWritten += writeSilence(track, rate,
+                            part.pauseMs, gen);
+                }
+            }
+            if (track != null && gen == generation) {
+                waitPlayback(track, framesWritten, gen);
+            }
+        } finally {
+            producer.interrupt();
+            if (track != null) {
+                try { track.stop(); } catch (Exception ignored) { }
+                track.release();
+            }
+        }
+    }
+
+    // Gera um pedaço; se vier vazio ou der erro, quebra no meio e tenta
+    // de novo, para nenhuma parte da mensagem sumir em silêncio.
+    private void generatePart(String text, boolean male, int gen,
+                              LinkedBlockingQueue<AudioPart> audio) {
+        if (gen != generation || text.trim().isEmpty()) return;
+        try {
+            GeneratedAudio generated;
+            synchronized (generateLock) {
+                // 0,92 = um pouquinho mais devagar, como pedido.
+                generated = tts().generate(text,
+                        male ? SID_MALE : SID_FEMALE, 0.92f);
+            }
+            float[] samples = generated.getSamples();
+            int rate = generated.getSampleRate();
+            if (samples != null && samples.length > 0 && rate > 0) {
+                audio.offer(new AudioPart(samples, rate, 0));
+                return;
+            }
+            throw new IllegalStateException("áudio vazio");
+        } catch (Exception e) {
+            String[] words = text.trim().split("\\s+");
+            if (words.length > 1) {
+                int half = words.length / 2;
+                generatePart(joinWords(words, 0, half), male, gen, audio);
+                generatePart(joinWords(words, half, words.length),
+                        male, gen, audio);
+                return;
+            }
+            // Última tentativa: sem acento nem símbolo.
+            String plain = Normalizer.normalize(text,
+                    Normalizer.Form.NFD)
+                    .replaceAll("\\p{M}", "")
+                    .replaceAll("[^A-Za-z0-9 ]", " ").trim();
+            if (!plain.isEmpty() && !plain.equals(text.trim())) {
+                try {
+                    GeneratedAudio generated;
+                    synchronized (generateLock) {
+                        generated = tts().generate(plain + ".",
+                                male ? SID_MALE : SID_FEMALE, 0.92f);
+                    }
+                    float[] samples = generated.getSamples();
+                    if (samples != null && samples.length > 0) {
+                        audio.offer(new AudioPart(samples,
+                                generated.getSampleRate(), 0));
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private static String joinWords(String[] words, int from, int to) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < to; i++) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(words[i]);
+        }
+        String joined = sb.toString().trim();
+        if (!joined.isEmpty()
+                && ".!?".indexOf(joined.charAt(joined.length() - 1)) < 0) {
+            joined += ".";
+        }
+        return joined;
+    }
+
+    private AudioTrack newTrack(int sampleRate) {
+        int minBuffer = AudioTrack.getMinBufferSize(sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT);
+        // Buffer pequeno: o som sai quase na hora, sem esperar juntar
+        // a mensagem inteira.
+        int buffer = Math.max(minBuffer, sampleRate / 2);
+        return new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build())
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .build())
+                .setBufferSizeInBytes(buffer)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build();
+    }
+
+    private long writeSamples(AudioTrack track, float[] samples, int gen) {
+        short[] pcm = new short[samples.length];
+        for (int i = 0; i < samples.length; i++) {
+            float value = Math.max(-1f, Math.min(1f, samples[i]));
+            pcm[i] = (short) (value * 32767f);
+        }
+        long writtenTotal = 0;
+        int offset = 0;
+        while (offset < pcm.length && gen == generation) {
+            int written = track.write(pcm, offset,
+                    Math.min(4096, pcm.length - offset));
+            if (written <= 0) break;
+            offset += written;
+            writtenTotal += written;
+        }
+        return writtenTotal;
+    }
+
+    private long writeSilence(AudioTrack track, int sampleRate,
+                              int millis, int gen) {
+        int frames = sampleRate * millis / 1000;
+        short[] silence = new short[Math.min(frames, 4096)];
+        long writtenTotal = 0;
+        int remaining = frames;
+        while (remaining > 0 && gen == generation) {
+            int count = Math.min(remaining, silence.length);
+            int written = track.write(silence, 0, count);
+            if (written <= 0) break;
+            remaining -= written;
+            writtenTotal += written;
+        }
+        return writtenTotal;
+    }
+
+    // Espera só o que ainda falta tocar (pela posição real do áudio),
+    // sem a espera duplicada que atrasava a próxima mensagem.
+    private void waitPlayback(AudioTrack track, long framesWritten,
+                              int gen) {
+        long deadline = System.currentTimeMillis() + 30000;
+        while (gen == generation
+                && System.currentTimeMillis() < deadline) {
+            long played = track.getPlaybackHeadPosition() & 0xffffffffL;
+            if (played >= framesWritten) return;
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    // Nome falável: sem @, sem underline/ponto e com espaço antes de
+    // maiúscula no meio (VrpedroBala -> Vrpedro Bala).
+    static String cleanName(String user) {
+        if (user == null) return "Alguém";
+        String name = user.replace("@", " ")
+                .replaceAll("[_\\-.]+", " ")
+                .replaceAll("(?<=[a-zà-ÿ])(?=[A-ZÀ-Þ])", " ")
+                .replaceAll("(?<=[A-Za-zÀ-ÿ])(?=[0-9])", " ")
+                .replaceAll("(?<=[0-9])(?=[A-Za-zÀ-ÿ])", " ")
+                .replaceAll("\\s+", " ").trim();
+        return name.isEmpty() ? "Alguém" : name;
+    }
+
+    // Limpa e quebra a mensagem em pedaços curtos (até ~60 caracteres,
+    // cortando em pontuação ou espaço), cada um terminando com
+    // pontuação para a voz não travar em frase sem ponto final.
+    static List<String> splitChunks(String raw) {
+        List<String> chunks = new ArrayList<>();
+        if (raw == null) return chunks;
+        String text = raw
+                .replaceAll("https?://\\S+", "link")
+                // Emojis e símbolos que a voz offline não conhece.
+                .replaceAll("[\\p{So}\\p{Sk}\\p{Cs}]", " ")
+                .replaceAll("[*_~`#<>|\\\\^=]", " ")
+                .replaceAll("\\s+", " ").trim();
+        if (text.isEmpty()) return chunks;
+        int max = 60;
+        while (text.length() > max) {
+            int cut = -1;
+            for (int i = Math.min(max, text.length() - 1); i >= 20; i--) {
+                char c = text.charAt(i);
+                if (c == '.' || c == '!' || c == '?' || c == ','
+                        || c == ';' || c == ':') {
+                    cut = i + 1;
+                    break;
+                }
+            }
+            if (cut < 0) cut = text.lastIndexOf(' ', max);
+            if (cut <= 0) cut = max;
+            addChunk(chunks, text.substring(0, cut));
+            text = text.substring(cut).trim();
+        }
+        addChunk(chunks, text);
+        return chunks;
+    }
+
+    private static void addChunk(List<String> chunks, String chunk) {
+        String clean = chunk.trim()
+                .replaceAll("^[,;:]+", "").trim();
+        if (clean.isEmpty()) return;
+        char last = clean.charAt(clean.length() - 1);
+        if (last == ',' || last == ';' || last == ':') {
+            clean = clean.substring(0, clean.length() - 1).trim() + ".";
+        } else if (".!?".indexOf(last) < 0) {
+            clean += ".";
+        }
+        chunks.add(clean);
     }
 
     private synchronized OfflineTts tts() {
@@ -274,61 +628,12 @@ public class OfflineVoice {
                             "", "", 50),
                     new OfflineTtsSupertonicModelConfig("", "", "", "",
                             "", "", ""),
-                    2, false, "cpu");
+                    4, false, "cpu");
             OfflineTtsConfig config = new OfflineTtsConfig(model, "", "",
-                    1, 0.2f);
+                    8, 0.2f);
             tts = new OfflineTts(null, config);
         }
         return tts;
-    }
-
-    private void speakNow(String text, boolean male) {
-        GeneratedAudio audio = tts().generate(text,
-                male ? SID_MALE : SID_FEMALE, 1.0f);
-        float[] samples = audio.getSamples();
-        int sampleRate = audio.getSampleRate();
-        if (samples == null || samples.length == 0 || sampleRate <= 0) {
-            return;
-        }
-        short[] pcm = new short[samples.length];
-        for (int i = 0; i < samples.length; i++) {
-            float value = Math.max(-1f, Math.min(1f, samples[i]));
-            pcm[i] = (short) (value * 32767f);
-        }
-        int minBuffer = AudioTrack.getMinBufferSize(sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT);
-        AudioTrack track = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build())
-                .setAudioFormat(new AudioFormat.Builder()
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .build())
-                .setBufferSizeInBytes(Math.max(minBuffer, pcm.length * 2))
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build();
-        try {
-            track.play();
-            int offset = 0;
-            while (offset < pcm.length && speaking) {
-                int written = track.write(pcm, offset,
-                        Math.min(8192, pcm.length - offset));
-                if (written <= 0) break;
-                offset += written;
-            }
-            // Espera o som terminar de sair antes da proxima mensagem.
-            long millis = (long) pcm.length * 1000L / sampleRate;
-            Thread.sleep(Math.min(millis + 150, 30000));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } finally {
-            try { track.stop(); } catch (Exception ignored) { }
-            track.release();
-        }
     }
 
     private static String friendly(Exception e) {
