@@ -14,6 +14,7 @@ import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -28,17 +29,19 @@ import java.util.ArrayDeque;
 
 // Aviso de texto do chat pensado para aparecer NA TELA DO JOGO.
 //
-// Caminho principal (o que o Pedro pediu): notificacao de SISTEMA do
-// Quest, em canal de importancia alta, categoria mensagem, titulo =
-// nome da pessoa e texto completo expandido. E a camada que o
-// Horizon OS desenha por cima de um jogo imersivo; janela 2D de outro
-// app (overlay/painel) o sistema pode esconder dentro do jogo.
+// Caminho principal no aparelho do Pedro: a janelinha overlay, que
+// foi o aviso que realmente chegou para ele no teste da v1.17. Ela
+// tem SOMENTE a borda azul e as letras (nome amarelo + mensagem
+// branca grande, com sombra forte): fundo transparente dentro e
+// fora do cartao, janela do tamanho exato do cartao, sem escurecer
+// o resto da tela. Fica no meio, bem acima do centro, para nao
+// ficar na frente da arma/mira em jogo de tiro.
 //
-// Reforco: se a permissao "exibir sobre outros apps" estiver dada,
-// mostra tambem um cartao grande azul/preto (igual ao banner da
-// v1.15) via WindowManager, sem foco/toque, fila uma de cada vez.
-// Sem essa permissao, nada trava: notificacao do sistema + banner
-// dentro do app (fallback) + painel Ver chat continuam.
+// A notificacao de sistema continua como complemento (canal de
+// importancia alta, categoria mensagem, nome + texto completo),
+// mas sozinha ela nao apareceu para o Pedro dentro do jogo. Sem a
+// permissao da janelinha, nada trava: notificacao + banner dentro
+// do app (fallback) + painel Ver chat continuam.
 //
 // Este gerenciador escuta o ChatReader sozinho (inicializado pela
 // tela principal e pelo servico da live), entao o aviso sai mesmo
@@ -52,7 +55,7 @@ public class ChatNoticeManager implements ChatReader.Listener {
     // Canal novo (o antigo "chat_live" pode ter sido rebaixado nas
     // configuracoes do aparelho; importancia de canal ja criado nao
     // muda pelo codigo). Importancia alta = heads-up por cima do jogo.
-    public static final String CHANNEL_ID = "chat_live_jogo";
+    public static final String CHANNEL_ID = "chat_live_jogo_v2";
 
     private static ChatNoticeManager instance;
 
@@ -95,10 +98,36 @@ public class ChatNoticeManager implements ChatReader.Listener {
         if (bannerFallback == fallback) bannerFallback = null;
     }
 
+    // Estado real das notificacoes: permissao (Android 13+), chave
+    // geral do app e importancia do canal. Antes so olhava a
+    // permissao nova, que em Android mais antigo nem existe e fazia
+    // o status mentir.
     public boolean notificationsAllowed() {
-        return appContext.checkSelfPermission(
-                Manifest.permission.POST_NOTIFICATIONS)
-                == PackageManager.PERMISSION_GRANTED;
+        if (Build.VERSION.SDK_INT >= 33
+                && appContext.checkSelfPermission(
+                        Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        NotificationManager nm = appContext.getSystemService(
+                NotificationManager.class);
+        if (nm == null || !nm.areNotificationsEnabled()) return false;
+        createChannel();
+        NotificationChannel channel =
+                nm.getNotificationChannel(CHANNEL_ID);
+        return channel != null && channel.getImportance()
+                != NotificationManager.IMPORTANCE_NONE;
+    }
+
+    public boolean notificationChannelSilenced() {
+        NotificationManager nm = appContext.getSystemService(
+                NotificationManager.class);
+        if (nm == null) return false;
+        createChannel();
+        NotificationChannel channel =
+                nm.getNotificationChannel(CHANNEL_ID);
+        return channel != null && channel.getImportance()
+                < NotificationManager.IMPORTANCE_HIGH;
     }
 
     public boolean overlayAllowed() {
@@ -123,8 +152,9 @@ public class ChatNoticeManager implements ChatReader.Listener {
         // Status fica no painel Ver chat; nao vira notificacao.
     }
 
-    // Aviso completo: notificacao de sistema (principal) + cartao
-    // overlay se permitido (reforco) ou banner no app (fallback).
+    // Aviso completo: janelinha overlay (principal, se permitida)
+    // + notificacao de sistema (complemento); sem overlay, banner
+    // dentro do app como fallback.
     public void showNotice(String user, String text) {
         postSystemNotification(user, text);
         handler.post(() -> {
@@ -146,7 +176,7 @@ public class ChatNoticeManager implements ChatReader.Listener {
     public void scheduleTestNotice(int delaySeconds) {
         handler.postDelayed(() -> showNotice("OBS Live VR",
                 "Teste: se voce esta lendo isto dentro do jogo, "
-                        + "a notificacao do chat esta funcionando."),
+                        + "o aviso do chat esta funcionando."),
                 delaySeconds * 1000L);
     }
 
@@ -224,7 +254,7 @@ public class ChatNoticeManager implements ChatReader.Listener {
         }
     }
 
-    // ---------- cartao overlay (reforco) ----------
+    // ---------- janelinha overlay (principal) ----------
 
     private void showNextOverlay() {
         if (overlayShowing) return;
@@ -236,24 +266,38 @@ public class ChatNoticeManager implements ChatReader.Listener {
             if (wm == null) throw new IllegalStateException("sem WM");
             DisplayMetrics metrics = appContext.getResources()
                     .getDisplayMetrics();
-            int width = Math.min((int) (metrics.widthPixels * 0.82f),
+            int maxWidth = Math.min((int) (metrics.widthPixels * 0.82f),
                     (int) (1100 * metrics.density));
+            overlayView = buildOverlayCard(next[0], next[1]);
+            // Janela do tamanho EXATO do cartao: mede antes e usa
+            // largura/altura medidas, nada de camada ocupando a
+            // tela. Fora do cartao nao existe janela, entao nao ha
+            // fundo preto nem escurecimento do jogo.
+            overlayView.measure(
+                    View.MeasureSpec.makeMeasureSpec(maxWidth,
+                            View.MeasureSpec.AT_MOST),
+                    View.MeasureSpec.makeMeasureSpec(0,
+                            View.MeasureSpec.UNSPECIFIED));
             WindowManager.LayoutParams params =
                     new WindowManager.LayoutParams(
-                            width,
-                            WindowManager.LayoutParams.WRAP_CONTENT,
+                            overlayView.getMeasuredWidth(),
+                            overlayView.getMeasuredHeight(),
                             WindowManager.LayoutParams
                                     .TYPE_APPLICATION_OVERLAY,
                             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                                     | WindowManager.LayoutParams
                                             .FLAG_NOT_TOUCHABLE
                                     | WindowManager.LayoutParams
-                                            .FLAG_LAYOUT_IN_SCREEN,
-                            PixelFormat.TRANSLUCENT);
-            // Centro, um pouco acima do meio da tela.
+                                            .FLAG_NOT_TOUCH_MODAL
+                                    | WindowManager.LayoutParams
+                                            .FLAG_LAYOUT_NO_LIMITS,
+                            PixelFormat.TRANSPARENT);
+            params.dimAmount = 0f;
+            params.alpha = 1f;
+            // Bem no alto, centralizado (faixa superior da tela):
+            // longe da arma/mira em jogo de tiro.
             params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            params.y = (int) (metrics.heightPixels * 0.14f);
-            overlayView = buildOverlayCard(next[0], next[1]);
+            params.y = (int) (metrics.heightPixels * 0.04f);
             wm.addView(overlayView, params);
             overlayShowing = true;
             long millis = 4500L
@@ -293,12 +337,15 @@ public class ChatNoticeManager implements ChatReader.Listener {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(48, 36, 48, 40);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(242, 4, 12, 28));
+        // Sem fundo preto, nem dentro do cartao: so a borda azul e
+        // as letras flutuando, para nao atrapalhar o jogo.
+        bg.setColor(Color.TRANSPARENT);
         bg.setCornerRadius(36);
         bg.setStroke(4, Color.rgb(60, 150, 255));
         card.setBackground(bg);
         card.setClickable(false);
         card.setFocusable(false);
+        card.setElevation(0f);
 
         TextView header = overlayLabel("💬  CHAT DA LIVE", 17,
                 Color.rgb(120, 200, 255));
@@ -321,6 +368,9 @@ public class ChatNoticeManager implements ChatReader.Listener {
         view.setTextSize(size);
         view.setTextColor(color);
         view.setPadding(0, 4, 0, 4);
+        // Sombra/contorno forte: sem fundo no cartao, a letra
+        // precisa continuar legivel sobre qualquer cena do jogo.
+        view.setShadowLayer(10f, 0f, 0f, Color.BLACK);
         return view;
     }
 }

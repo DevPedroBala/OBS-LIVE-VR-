@@ -524,9 +524,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         // jogo. Aqui ficam o status das permissoes, os botoes guiados
         // e um teste que chega em 8 segundos (tempo de entrar no jogo).
         chatCard.addView(label("No modo texto, a mensagem chega como "
-                + "notificação do sistema do Quest, por cima do jogo, "
-                + "com nome + mensagem. Para isso, permita as "
-                + "notificações do aplicativo.", 15, Color.LTGRAY));
+                + "janelinha flutuante por cima de onde você estiver, "
+                + "só borda azul e letras, sem fundo preto, bem no alto. Para isso, permita a "
+                + "janelinha por cima.", 15, Color.LTGRAY));
         tvNoticeStatus = label("", 15, Color.rgb(255, 214, 90));
         chatCard.addView(tvNoticeStatus);
         btNoticePermission = button("🔔  Permitir notificações do chat");
@@ -539,12 +539,12 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             ChatNoticeManager.get(this).init();
             ChatNoticeManager.get(this).scheduleTestNotice(8);
             Toast.makeText(this, "Teste agendado: entre no jogo agora. "
-                    + "Em 8 segundos a notificação de teste chega.",
+                    + "Em 8 segundos a janelinha de teste chega.",
                     Toast.LENGTH_LONG).show();
         });
         chatCard.addView(btTestNotice);
         btOverlayPermission = button(
-                "🪟  Permitir cartão por cima do jogo (reforço)");
+                "🪟  Permitir janelinha do chat por cima");
         btOverlayPermission.setOnClickListener(
                 v -> requestOverlayPermission());
         chatCard.addView(btOverlayPermission);
@@ -647,7 +647,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         // Camada por cima de tudo para o aviso grande do chat (modo
-        // texto): no meio da tela, um pouco para cima do meio, sem
+        // texto): bem no alto, centralizado, longe da arma/mira, sem
         // capturar clique/foco dos botões.
         FrameLayout frame = new FrameLayout(this);
         frame.addView(shell, new FrameLayout.LayoutParams(
@@ -657,14 +657,14 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         FrameLayout.LayoutParams bannerParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER);
-        bannerParams.setMargins(240, 0, 240, 200);
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        bannerParams.setMargins(240, 40, 240, 0);
         frame.addView(chatBanner, bannerParams);
         setContentView(frame);
 
         ChatReader.get().addListener(this);
-        // Aviso global do chat (modo texto): notificacao de sistema
-        // por cima de qualquer app + overlay de reforco, mesmo com
+        // Aviso global do chat (modo texto): janelinha overlay
+        // por cima de qualquer app + notificacao de complemento, mesmo com
         // este app em segundo plano durante a live.
         ChatNoticeManager.get(this).init();
         ChatNoticeManager.get(this).setBannerFallback(bannerFallback);
@@ -953,7 +953,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     + "masculina ou feminina e toque em Ouvir a voz "
                     + "escolhida."
                     : "Chat por texto: cada mensagem nova chega como "
-                    + "notificação do sistema por cima de onde você "
+                    + "janelinha flutuante por cima de onde você "
                     + "estiver (jogo, YouTube, outro app), com nome + "
                     + "mensagem, sem voz. Também fica no painel Ver "
                     + "chat abaixo.");
@@ -974,21 +974,21 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
     // Ao escolher "Texto na tela", explica uma vez (em portugues
     // simples) que o aviso chega onde ele estiver e pede a
-    // permissao de notificacao. Negar nao trava nada.
+    // permissao da janelinha. Negar nao trava nada.
     private void maybePromptNoticePermission() {
-        if (ChatNoticeManager.get(this).notificationsAllowed()) return;
+        if (ChatNoticeManager.get(this).overlayAllowed()) return;
         if (prefs.getBoolean("asked_notice_permission", false)) return;
         prefs.edit().putBoolean("asked_notice_permission", true).apply();
         new AlertDialog.Builder(this)
                 .setTitle("Aviso do chat onde você estiver")
                 .setMessage("No modo texto, a mensagem do chat chega "
-                        + "como notificação do sistema do Quest, por "
-                        + "cima do jogo, do YouTube ou de outro "
-                        + "aplicativo, com nome + mensagem.\n\n"
-                        + "Para isso, permita as notificações do "
-                        + "OBS Live VR na próxima tela.")
+                        + "como uma janelinha flutuante por cima do "
+                        + "jogo, do YouTube ou de outro aplicativo: só "
+                        + "a borda azul e as letras, sem fundo preto, bem no alto.\n\n"
+                        + "Para isso, permita a janelinha por cima na "
+                        + "próxima tela.")
                 .setPositiveButton("Permitir agora",
-                        (dialog, which) -> requestNoticePermission(true))
+                        (dialog, which) -> requestOverlayPermission())
                 .setNegativeButton("Agora não", null)
                 .show();
     }
@@ -1027,12 +1027,12 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }
     }
 
-    // Reforco opcional: cartao grande por cima de outros apps.
+    // Caminho principal: janelinha por cima de outros apps.
     // No Quest essa tela pode nao existir; se nao abrir, a
-    // notificacao de sistema continua sendo o caminho principal.
+    // ficam a notificacao de sistema e o banner no app.
     private void requestOverlayPermission() {
         if (ChatNoticeManager.get(this).overlayAllowed()) {
-            Toast.makeText(this, "Cartão por cima do jogo já permitido.",
+            Toast.makeText(this, "Janelinha do chat por cima já permitida.",
                     Toast.LENGTH_LONG).show();
             refreshNoticeStatus();
             return;
@@ -1052,7 +1052,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                         Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
             } catch (Exception e2) {
                 Toast.makeText(this, "Este aparelho não abriu a tela "
-                        + "do cartão por cima. Sem problema: a "
+                        + "da janelinha por cima. Sem problema: a "
                         + "notificação do sistema continua valendo.",
                         Toast.LENGTH_LONG).show();
             }
@@ -1064,14 +1064,18 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         boolean notices = ChatNoticeManager.get(this)
                 .notificationsAllowed();
         boolean overlay = ChatNoticeManager.get(this).overlayAllowed();
-        tvNoticeStatus.setText((notices
-                ? "✓ Notificações permitidas: o aviso chega por cima "
-                        + "de onde você estiver."
-                : "✕ Notificações ainda não permitidas: sem isso o "
-                        + "aviso não chega dentro do jogo/outro app.")
-                + (overlay
-                ? " Cartão por cima também permitido."
-                : " Cartão por cima (reforço) ainda não permitido."));
+        tvNoticeStatus.setText((overlay
+                ? "✓ Janelinha por cima permitida: o aviso chega onde "
+                        + "você estiver, só borda azul e letras, sem "
+                        + "fundo preto."
+                : "✕ Janelinha por cima ainda não permitida: toque no "
+                        + "botão da janelinha abaixo para o aviso chegar "
+                        + "dentro do jogo/outro app.")
+                + (notices
+                ? " Notificação de sistema também permitida "
+                        + "(complemento)."
+                : " Notificação de sistema ainda não permitida "
+                        + "(complemento)."));
         if (btNoticePermission != null) {
             btNoticePermission.setText(notices
                     ? "🔔  Notificações do chat permitidas ✓"
@@ -1079,8 +1083,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }
         if (btOverlayPermission != null) {
             btOverlayPermission.setText(overlay
-                    ? "🪟  Cartão por cima do jogo permitido ✓"
-                    : "🪟  Permitir cartão por cima do jogo (reforço)");
+                    ? "🪟  Janelinha do chat por cima permitida ✓"
+                    : "🪟  Permitir janelinha do chat por cima");
         }
     }
 
@@ -1348,15 +1352,15 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             // Modo voz: fala, sem notificação/aviso de texto.
             VoiceReader.get(this).speakChat(user, text);
         }
-        // Modo texto: quem avisa e o ChatNoticeManager (notificacao
-        // de sistema global + overlay/banner), escutando o chat
+        // Modo texto: quem avisa e o ChatNoticeManager (janelinha
+        // overlay global + notificacao/banner), escutando o chat
         // sozinho mesmo com este app em segundo plano.
     }
 
     // Banner grande dentro do app: fallback do aviso global quando
-    // o cartao overlay nao esta permitido/disponivel. O aviso que
-    // chega onde o Pedro estiver e a notificacao de sistema (e o
-    // overlay, se permitido), cuidada pelo ChatNoticeManager.
+    // o janelinha overlay nao esta permitida/disponivel. O aviso que
+    // chega onde o Pedro estiver e a janelinha overlay (e a
+    // notificacao de sistema de complemento).
     private void enqueueChatBanner(String user, String text) {
         runOnUiThread(() -> {
             while (chatBannerQueue.size() >= 12) {
@@ -1368,30 +1372,33 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     }
 
     // Cartão grande do aviso de texto: nome em destaque + mensagem em
-    // fonte grande, fundo escuro com contraste. Não é clicável nem
+    // fonte grande, sem fundo preto, sombra forte. Não é clicável nem
     // focável, então não rouba o controle dos botões do app/jogo.
     private LinearLayout buildChatBanner() {
         LinearLayout banner = new LinearLayout(this);
         banner.setOrientation(LinearLayout.VERTICAL);
         banner.setPadding(48, 36, 48, 40);
-        banner.setBackground(rounded(Color.argb(242, 10, 22, 36),
+        banner.setBackground(rounded(Color.TRANSPARENT,
                 Color.rgb(80, 200, 235), 36, 4));
-        banner.setElevation(24f);
+        banner.setElevation(0f);
         banner.setClickable(false);
         banner.setFocusable(false);
         TextView header = label("💬  CHAT DA LIVE", 17,
                 Color.rgb(120, 225, 255));
         header.setTypeface(Typeface.DEFAULT_BOLD);
         header.setPadding(0, 0, 0, 4);
+        header.setShadowLayer(10f, 0f, 0f, Color.BLACK);
         banner.addView(header);
         tvBannerUser = label("", 27, Color.rgb(255, 214, 90));
         tvBannerUser.setTypeface(Typeface.DEFAULT_BOLD);
         tvBannerUser.setPadding(0, 2, 0, 2);
+        tvBannerUser.setShadowLayer(10f, 0f, 0f, Color.BLACK);
         banner.addView(tvBannerUser);
         tvBannerText = label("", 36, Color.WHITE);
         tvBannerText.setTypeface(Typeface.DEFAULT_BOLD);
         tvBannerText.setLineSpacing(6, 1.15f);
         tvBannerText.setPadding(0, 2, 0, 0);
+        tvBannerText.setShadowLayer(10f, 0f, 0f, Color.BLACK);
         banner.addView(tvBannerText);
         banner.setVisibility(android.view.View.GONE);
         return banner;
