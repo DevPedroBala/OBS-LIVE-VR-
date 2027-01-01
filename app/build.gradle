@@ -1,0 +1,58 @@
+apply plugin: 'com.android.application'
+
+// Versão configurável pelo workflow: -PobsVersionCode=... -PobsVersionName=...
+def obsVersionCode = (findProperty('obsVersionCode') ?: '2').toString().toInteger()
+def obsVersionName = (findProperty('obsVersionName') ?: '1.1').toString()
+
+// Assinatura estável, mesmo método do TV2V escolhido pelo Pedro: chave fixa
+// no repositório (release.keystore.b64), para toda versão sair com a mesma
+// assinatura e a atualização automática instalar por cima sem desinstalar.
+def repoKeystore = null
+def b64File = file('../release.keystore.b64')
+if (b64File.exists()) {
+    repoKeystore = file("$buildDir/obs-release.keystore")
+    repoKeystore.parentFile.mkdirs()
+    repoKeystore.bytes = b64File.text.replaceAll('\\s', '').decodeBase64()
+}
+
+android {
+    namespace 'com.obs.livevr'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.obs.livevr'
+        minSdk 29
+        targetSdk 34
+        versionCode obsVersionCode
+        versionName obsVersionName
+    }
+    signingConfigs {
+        release {
+            if (repoKeystore != null) {
+                storeType 'PKCS12'
+                storeFile repoKeystore
+                storePassword 'obslivevr123456'
+                keyAlias 'obslivevr'
+                keyPassword 'obslivevr123456'
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    lint { abortOnError false }
+}
+
+dependencies {
+    // Codificador H.264/AAC + envio RTMP (biblioteca aberta, Apache 2.0).
+    implementation 'com.github.pedroSG94.RootEncoder:library:2.8.2'
+}
