@@ -183,6 +183,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private Button btBufferStop;
     private RadioButton rbReplayNormal;
     private RadioButton rbReplayStories;
+    private RadioButton rbReplayQuality720;
+    private RadioButton rbReplayQuality1080;
     // Galeria do aplicativo: vídeos salvos, corte e formato.
     private LinearLayout galleryList;
     private TextView tvGalleryStatus;
@@ -195,6 +197,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private TextView tvTrimEnd;
     private RadioButton rbGalleryNormal;
     private RadioButton rbGalleryStories;
+    private RadioButton rbGalleryQuality720;
+    private RadioButton rbGalleryQuality1080;
     private Button btGalleryExport;
     private File gallerySelected;
     private long gallerySelectedDurationMs;
@@ -933,12 +937,28 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         btBufferStop.setLayoutParams(recordHalf2);
         recordRow.addView(btBufferStop);
         replayCard.addView(recordRow);
+        replayCard.addView(label("Qualidade da gravação:", 15,
+                Color.LTGRAY));
+        RadioGroup replayQualityGroup = new RadioGroup(this);
+        replayQualityGroup.setOrientation(LinearLayout.HORIZONTAL);
+        rbReplayQuality720 = radio("720p");
+        rbReplayQuality1080 = radio("1080p");
+        replayQualityGroup.addView(rbReplayQuality720);
+        replayQualityGroup.addView(rbReplayQuality1080);
+        boolean replayFullHd = "1080".equals(prefs.getString(
+                "replay_quality", prefs.getString("live_quality", "720")));
+        rbReplayQuality1080.setChecked(replayFullHd);
+        rbReplayQuality720.setChecked(!replayFullHd);
+        replayQualityGroup.setOnCheckedChangeListener((group, checkedId) ->
+                prefs.edit().putString("replay_quality",
+                        replayQuality()).apply());
+        replayCard.addView(replayQualityGroup);
         replayCard.addView(label("Formato do vídeo salvo:", 15,
                 Color.LTGRAY));
         RadioGroup replayFormat = new RadioGroup(this);
         replayFormat.setOrientation(LinearLayout.HORIZONTAL);
-        rbReplayNormal = radio("Normal (deitado)");
-        rbReplayStories = radio("Stories Instagram (em pé 9:16)");
+        rbReplayNormal = radio("Deitado");
+        rbReplayStories = radio("Em pé");
         replayFormat.addView(rbReplayNormal);
         replayFormat.addView(rbReplayStories);
         boolean storiesFormat = "stories".equals(
@@ -1132,8 +1152,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         galleryCard.addView(section("Vídeos salvos no aplicativo"));
         galleryCard.addView(label("Aqui ficam os replays que você "
                 + "salvou. Toque em Cortar/configurar, escolha onde "
-                + "começa e onde termina, o formato (normal ou "
-                + "Stories em pé) e toque em salvar: aí sim o vídeo "
+                + "começa e onde termina, o formato (deitado ou "
+                + "em pé) e toque em salvar: aí sim o vídeo "
                 + "vai para a galeria do Quest.", 14, Color.LTGRAY));
         tvGalleryStatus = label("", 16, Color.rgb(160, 210, 255));
         galleryCard.addView(tvGalleryStatus);
@@ -1200,8 +1220,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         galleryEditor.addView(label("Formato:", 15, Color.LTGRAY));
         RadioGroup galleryFormat = new RadioGroup(this);
         galleryFormat.setOrientation(LinearLayout.HORIZONTAL);
-        rbGalleryNormal = radio("Normal (deitado)");
-        rbGalleryStories = radio("Stories Instagram (em pé 9:16)");
+        rbGalleryNormal = radio("Deitado");
+        rbGalleryStories = radio("Em pé");
         galleryFormat.addView(rbGalleryNormal);
         galleryFormat.addView(rbGalleryStories);
         rbGalleryStories.setChecked(storiesFormat);
@@ -1209,6 +1229,23 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         galleryFormat.setOnCheckedChangeListener((group, checkedId) ->
                 applyReplayFormat(rbGalleryStories.isChecked()));
         galleryEditor.addView(galleryFormat);
+        galleryEditor.addView(label("Qualidade do vídeo:", 15,
+                Color.LTGRAY));
+        RadioGroup galleryQualityGroup = new RadioGroup(this);
+        galleryQualityGroup.setOrientation(LinearLayout.HORIZONTAL);
+        rbGalleryQuality720 = radio("720p");
+        rbGalleryQuality1080 = radio("1080p");
+        galleryQualityGroup.addView(rbGalleryQuality720);
+        galleryQualityGroup.addView(rbGalleryQuality1080);
+        boolean galleryFullHd = "1080".equals(prefs.getString(
+                "gallery_quality", prefs.getString("replay_quality",
+                        prefs.getString("live_quality", "720"))));
+        rbGalleryQuality1080.setChecked(galleryFullHd);
+        rbGalleryQuality720.setChecked(!galleryFullHd);
+        galleryQualityGroup.setOnCheckedChangeListener((group, checkedId) ->
+                prefs.edit().putString("gallery_quality",
+                        galleryQuality()).apply());
+        galleryEditor.addView(galleryQualityGroup);
         btGalleryExport = button(
                 "💾  Salvar corte e mandar para a galeria do Quest");
         stylePrimary(btGalleryExport);
@@ -1319,6 +1356,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 Color.rgb(90, 180, 255));
         styleOptionGroup(new RadioButton[]{rbGalleryNormal,
                 rbGalleryStories}, Color.rgb(12, 70, 160),
+                Color.rgb(90, 180, 255));
+        styleOptionGroup(new RadioButton[]{rbReplayQuality720,
+                rbReplayQuality1080, rbGalleryQuality720,
+                rbGalleryQuality1080}, Color.rgb(12, 70, 160),
                 Color.rgb(90, 180, 255));
         refreshPlatform();
         applyChatMode();
@@ -2003,7 +2044,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         galleryBusy = true;
         btGalleryExport.setEnabled(false);
         galleryPreview.pause();
-        if (wholeVideo && !stories) {
+        if (false && wholeVideo && !stories) {
             tvGalleryStatus.setText("⏳ Mandando o vídeo inteiro para "
                     + "a galeria do Quest...");
             File source = gallerySelected;
@@ -2043,10 +2084,11 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 base + "-corte" + stamp
                         + (stories ? "-stories" : "") + ".mp4");
         tvGalleryStatus.setText("⏳ Cortando"
-                + (stories ? " e convertendo para Stories em pé" : "")
+                + (stories ? " e convertendo para em pé" : "")
                 + "... pode demorar um pouco, não feche o aplicativo.");
         VideoLibrary.trimConvert(this, gallerySelected,
-                startSec * 1000L, endSec * 1000L, stories, out,
+                startSec * 1000L, endSec * 1000L, stories,
+                galleryQuality(), out,
                 new VideoLibrary.Callback() {
                     @Override
                     public void onDone(File file, String message) {
@@ -2312,6 +2354,16 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 : rbVoiceVolNormal != null && rbVoiceVolNormal.isChecked()
                 ? "normal" : "alto";
         prefs.edit().putString("voice_volume", volume).apply();
+    }
+
+    private String replayQuality() {
+        return rbReplayQuality1080 != null
+                && rbReplayQuality1080.isChecked() ? "1080" : "720";
+    }
+
+    private String galleryQuality() {
+        return rbGalleryQuality1080 != null
+                && rbGalleryQuality1080.isChecked() ? "1080" : "720";
     }
 
     private String liveQuality() {
@@ -2769,6 +2821,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         svc.putExtra("result_data", data);
         svc.putExtra("audio_mode", audioMode());
         svc.putExtra("live_quality", liveQuality());
+        svc.putExtra("replay_quality", replayQuality());
         svc.putExtra("live_fps", liveFps());
         boolean accountLive = false;
         if (requestCode == REQ_CAPTURE_LIVE) {

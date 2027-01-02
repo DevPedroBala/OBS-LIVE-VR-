@@ -187,10 +187,16 @@ public class LiveService extends Service {
             // mexer em live já andando. Se o replay estava
             // gravando, para a gravação e ela recomeça depois
             // (startBufferRecording mais abaixo).
-            String quality = intent.getStringExtra("live_quality");
+            // Replay sozinho usa a qualidade escolhida no Replay;
+            // live usa a qualidade da live.
+            String quality = bufferOnly
+                    ? intent.getStringExtra("replay_quality")
+                    : intent.getStringExtra("live_quality");
             if (quality == null) {
                 quality = getSharedPreferences("obs_live_vr",
-                        MODE_PRIVATE).getString("live_quality", "720");
+                        MODE_PRIVATE).getString(bufferOnly
+                                ? "replay_quality" : "live_quality",
+                                "720");
             }
             String fps = intent.getStringExtra("live_fps");
             if (fps == null) {
@@ -627,6 +633,9 @@ public class LiveService extends Service {
                             "replay-" + stamp + "-" + seconds
                                     + "s-stories.mp4");
                     VideoLibrary.trimConvert(this, merged, 0, 0, true,
+                            getSharedPreferences("obs_live_vr",
+                                    MODE_PRIVATE).getString(
+                                    "replay_quality", "720"),
                             storiesFile, new VideoLibrary.Callback() {
                                 @Override
                                 public void onDone(File file,
@@ -638,7 +647,7 @@ public class LiveService extends Service {
                                             + "Galeria do aplicativo ("
                                             + VideoLibrary.formatDuration(
                                             VideoLibrary.durationMs(file))
-                                            + ", Stories em pé). Abra a "
+                                            + ", em pé). Abra a "
                                             + "aba Galeria para cortar e "
                                             + "mandar para a galeria do Quest.";
                                     toast(bufferStatus);
@@ -653,7 +662,7 @@ public class LiveService extends Service {
                                             + VideoLibrary.formatDuration(
                                             savedMs)
                                             + "), mas não deu para "
-                                            + "converter para Stories: "
+                                            + "converter para em pé: "
                                             + message
                                             + " Ele está na aba Galeria.";
                                     toast(bufferStatus);
