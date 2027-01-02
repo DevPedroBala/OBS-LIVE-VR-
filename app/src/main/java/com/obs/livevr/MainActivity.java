@@ -1152,8 +1152,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         galleryCard.addView(section("Vídeos salvos no aplicativo"));
         galleryCard.addView(label("Aqui ficam os replays que você "
                 + "salvou. Toque em Cortar/configurar, escolha onde "
-                + começa e onde termina, o formato (deitado ou "
-                + em pé) e toque em salvar: aí sim o vídeo "
+                + "começa e onde termina, o formato (deitado ou "
+                + "em pé) e toque em salvar: aí sim o vídeo "
                 + "vai para a galeria do Quest.", 14, Color.LTGRAY));
         tvGalleryStatus = label("", 16, Color.rgb(160, 210, 255));
         galleryCard.addView(tvGalleryStatus);
