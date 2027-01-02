@@ -350,8 +350,8 @@ public final class VideoLibrary {
     // quem chamou decide mandar para a galeria do Quest depois.
     public static void trimConvert(Context context, File source,
                                    long startMs, long endMs,
-                                   boolean stories, File out,
-                                   Callback callback) {
+                                   boolean stories, String quality,
+                                   File out, Callback callback) {
         Handler main = new Handler(Looper.getMainLooper());
         HandlerThread thread = new HandlerThread("obs-video-edit");
         thread.start();
@@ -369,16 +369,19 @@ public final class VideoLibrary {
                         .build();
                 EditedMediaItem.Builder edited =
                         new EditedMediaItem.Builder(item);
-                if (stories) {
-                    edited.setEffects(new Effects(
-                            Collections.emptyList(),
-                            Collections.singletonList(
-                                    Presentation
-                                            .createForWidthAndHeight(
-                                                    720, 1280,
-                                                    Presentation
-                                                            .LAYOUT_SCALE_TO_FIT_WITH_CROP))));
-                }
+                boolean fullHd = "1080".equals(quality);
+                int outWidth = stories ? (fullHd ? 1080 : 720)
+                        : (fullHd ? 1920 : 1280);
+                int outHeight = stories ? (fullHd ? 1920 : 1280)
+                        : (fullHd ? 1080 : 720);
+                edited.setEffects(new Effects(
+                        Collections.emptyList(),
+                        Collections.singletonList(
+                                Presentation
+                                        .createForWidthAndHeight(
+                                                outWidth, outHeight,
+                                                Presentation
+                                                        .LAYOUT_SCALE_TO_FIT_WITH_CROP))));
                 Transformer transformer = new Transformer.Builder(context)
                         .setVideoMimeType(MimeTypes.VIDEO_H264)
                         .setAudioMimeType(MimeTypes.AUDIO_AAC)
@@ -395,8 +398,8 @@ public final class VideoLibrary {
                                                     + formatDuration(
                                                     durationMs(out))
                                                     + (stories
-                                                    ? ", em pé."
-                                                    : ", deitado.")));
+                                                    ? ", em pé, " + quality + "p."
+                                                    : ", deitado, " + quality + "p.")));
                                 } catch (Exception e) {
                                     main.post(() -> callback.onError(
                                             "O corte terminou, mas o "
