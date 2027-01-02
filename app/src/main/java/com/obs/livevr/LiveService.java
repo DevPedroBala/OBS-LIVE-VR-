@@ -8,18 +8,13 @@ import android.content.Intent;
 import android.media.projection.MediaProjection;
 import android.media.MediaRecorder;
 import android.media.projection.MediaProjectionManager;
-import android.content.ContentValues;
-import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.provider.MediaStore;
+import android.widget.Toast;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -50,9 +45,14 @@ public class LiveService extends Service {
     // e guarda os últimos 3 minutos para salvar quando o Pedro apertar.
     public static volatile boolean bufferOn = false;
     public static volatile String bufferStatus = "Replay desligado.";
+    public static volatile long bufferStartedAt = 0;
+    public static volatile boolean bufferSaving = false;
 
     private static final int SEGMENT_MS = 30000;
-    private static final int MAX_SEGMENTS = 7; // 6 completos (3 min) + o atual
+    // 8 pedaços completos (4 min) + o atual: com só 6, ao salvar
+    // 3 minutos o pedaço mais antigo já podia ter sido apagado ou
+    // o atual ainda estava curto, e o replay saía faltando/falhava.
+    private static final int MAX_SEGMENTS = 9;
 
     private static volatile LiveService instance;
     // MultiStream: um codificador só enviando para até 3 destinos
@@ -81,6 +81,12 @@ public class LiveService extends Service {
     private QueueAwareBitrateAdapter bitrateAdapter;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<File> segments = new ArrayList<>();
+    // Pedaços que estão sendo salvos: a rotação e o parar de gravar
+    // NÃO podem apagá-los no meio do salvamento (era uma das causas
+    // do replay de 3 minutos não salvar: copiar 6 pedaços demora e
+    // a rotação apagava os mais antigos antes da cópia chegar neles).
+    private final java.util.Set<File> protectedSegments =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     private File currentSegment;
     private final Runnable rotateSegment = this::rotateSegment;
 
@@ -129,15 +135,46 @@ public class LiveService extends Service {
         }
         if ("BUFFER_STOP".equals(intent.getAction())) {
             stopBuffer();
-            if (!streaming) stopSelf();
+            if (!streaming && !bufferSaving) stopSelf();
             return START_NOT_STICKY;
+        }
+        if ("BUFFER_START_LIVE".equals(intent.getAction())) {
+            // Live já andando: o replay usa a mesma captura, sem
+            // pedir permissão de novo nem derrubar a transmissão.
+            startForegroundWithNotification();
+            if (!bufferOn) {
+                clearOldBuffer();
+                bufferOn = true;
+                bufferStartedAt = System.currentTimeMillis();
+                bufferStatus = "🔴 Gravando o replay em segundo plano "
+                        + "(últimos 3 minutos).";
+                startBufferRecording();
+            }
+            return START_STICKY;
         }
         if ("SAVE_REPLAY".equals(intent.getAction())) {
             int seconds = intent.getIntExtra("seconds", 30);
-            saveReplay(seconds);
+            boolean stories = intent.getBooleanExtra("stories", false);
+            saveReplay(seconds, stories);
             return START_STICKY;
         }
         boolean bufferOnly = "BUFFER_START".equals(intent.getAction());
+        if (bufferOnly && bufferOn) {
+            bufferStatus = "🔴 Já está gravando o replay.";
+            return START_STICKY;
+        }
+        if (bufferOnly && streaming) {
+            // Nunca trocar a captura no meio da live: grava com a
+            // captura que já está andando.
+            startForegroundWithNotification();
+            clearOldBuffer();
+            bufferOn = true;
+            bufferStartedAt = System.currentTimeMillis();
+            bufferStatus = "🔴 Gravando o replay em segundo plano "
+                    + "(últimos 3 minutos).";
+            startBufferRecording();
+            return START_STICKY;
+        }
         startForegroundWithNotification();
         if (!prepared) {
             status = "Configuração de vídeo/áudio recusada neste aparelho.";
@@ -392,16 +429,45 @@ public class LiveService extends Service {
     }
 
     // ---------- Replay buffer ----------
+    // Pasta privada persistente, NÃO cache: o sistema pode apagar
+    // o cache a qualquer hora (e apagava pedaços do replay).
     private File bufferDir() {
-        File dir = new File(getCacheDir(), "replay");
+        File dir = new File(getFilesDir(), "replay-buffer");
         if (!dir.exists()) dir.mkdirs();
         return dir;
     }
 
+    private void clearOldBuffer() {
+        synchronized (segments) {
+            java.util.Iterator<File> it = segments.iterator();
+            while (it.hasNext()) {
+                File segment = it.next();
+                if (!protectedSegments.contains(segment)) {
+                    segment.delete();
+                    it.remove();
+                }
+            }
+        }
+        // Limpa também a pasta antiga de cache das versões anteriores.
+        File oldCache = new File(getCacheDir(), "replay");
+        File[] old = oldCache.listFiles();
+        if (old != null) {
+            for (File file : old) file.delete();
+        }
+    }
+
     private void startBuffer() {
+        clearOldBuffer();
         bufferOn = true;
-        bufferStatus = "Replay gravando em segundo plano (últimos 3 minutos).";
+        bufferStartedAt = System.currentTimeMillis();
+        bufferStatus = "🔴 Gravando o replay em segundo plano "
+                + "(últimos 3 minutos).";
         startBufferRecording();
+    }
+
+    private void toast(String message) {
+        handler.post(() -> Toast.makeText(getApplicationContext(),
+                message, Toast.LENGTH_LONG).show());
     }
 
     private void startBufferRecording() {
@@ -414,7 +480,9 @@ public class LiveService extends Service {
             handler.removeCallbacks(rotateSegment);
             handler.postDelayed(rotateSegment, SEGMENT_MS);
         } catch (Exception e) {
-            bufferStatus = "Replay não conseguiu gravar: " + e.getMessage();
+            bufferStatus = "⚠️ Replay não conseguiu gravar: "
+                    + e.getMessage();
+            toast(bufferStatus);
         }
     }
 
@@ -426,101 +494,236 @@ public class LiveService extends Service {
         }
         if (currentSegment != null && currentSegment.exists()
                 && currentSegment.length() > 0) {
-            segments.add(currentSegment);
+            synchronized (segments) {
+                segments.add(currentSegment);
+            }
         }
-        while (segments.size() > MAX_SEGMENTS - 1) {
-            File old = segments.remove(0);
-            //noinspection ResultOfMethodCallIgnored
-            old.delete();
+        synchronized (segments) {
+            while (segments.size() > MAX_SEGMENTS - 1) {
+                File old = null;
+                for (File segment : segments) {
+                    if (!protectedSegments.contains(segment)) {
+                        old = segment;
+                        break;
+                    }
+                }
+                if (old == null) break;
+                segments.remove(old);
+                old.delete();
+            }
         }
         handler.postDelayed(this::startBufferRecording, 600);
     }
 
     private void stopBuffer() {
+        boolean wasOn = bufferOn;
         bufferOn = false;
+        bufferStartedAt = 0;
         handler.removeCallbacks(rotateSegment);
         try {
             if (stream != null && stream.isRecording()) stream.stopRecord();
         } catch (Exception ignored) {
         }
-        for (File segment : segments) {
-            //noinspection ResultOfMethodCallIgnored
-            segment.delete();
+        // Parar de gravar NÃO apaga o que já gravou: os pedaços
+        // ficam guardados e ainda dá para salvar os últimos
+        // 30s/1min/3min depois de parar. Só somem quando começar
+        // a gravar de novo (aí é uma gravação nova).
+        if (currentSegment != null && currentSegment.exists()
+                && currentSegment.length() > 0) {
+            synchronized (segments) {
+                segments.add(currentSegment);
+            }
         }
-        segments.clear();
-        if (currentSegment != null) {
-            //noinspection ResultOfMethodCallIgnored
-            currentSegment.delete();
-            currentSegment = null;
+        currentSegment = null;
+        if (wasOn) {
+            bufferStatus = "⏹ Gravação parada. O que gravou ficou "
+                    + "guardado: salve os últimos 30s, 1 min ou 3 min, "
+                    + "ou toque em Começar a gravar para gravar de novo.";
         }
-        bufferStatus = "Replay desligado.";
     }
 
-    // Salva os últimos 30s, 1min ou 3min na galeria (Movies/OBS Live VR).
-    // Na v1 cada pedaço de 30s vai como um arquivo, na ordem; juntar tudo
-    // num vídeo só fica para a próxima versão.
-    private void saveReplay(int seconds) {
-        if (!bufferOn) {
-            bufferStatus = "Ative o replay primeiro para poder salvar.";
+    // Salva os últimos 30s, 1min ou 3min NA GALERIA DO APLICATIVO
+    // (aba Galeria), num vídeo só, sem mandar direto para a galeria
+    // do Quest — isso só acontece depois do corte/configuração.
+    // Correções do replay que não salvava:
+    // - pedaços fora do cache (o sistema apagava o cache);
+    // - pedaços protegidos durante o salvamento (a rotação apagava
+    //   os antigos enquanto a cópia de 3 minutos ainda andava);
+    // - espera o gravador fechar o pedaço atual (tamanho estável e
+    //   duração legível) antes de juntar;
+    // - guarda 4 minutos de pedaços para 3 minutos caberem;
+    // - junta tudo num arquivo só e confere a duração no fim;
+    // - se falhar, avisa na tela/toast com o motivo e guarda os
+    //   pedaços na Galeria do app para não perder o vídeo.
+    private void saveReplay(int seconds, boolean stories) {
+        if (bufferSaving) {
+            bufferStatus = "⏳ Já estou salvando um replay. "
+                    + "Espere terminar para salvar outro.";
+            toast(bufferStatus);
             return;
         }
         // Fecha o pedaço atual para ele entrar no salvamento.
         handler.removeCallbacks(rotateSegment);
         try {
-            if (stream.isRecording()) stream.stopRecord();
+            if (stream != null && stream.isRecording()) stream.stopRecord();
         } catch (Exception ignored) {
         }
         if (currentSegment != null && currentSegment.exists()
                 && currentSegment.length() > 0) {
-            segments.add(currentSegment);
+            synchronized (segments) {
+                segments.add(currentSegment);
+            }
             currentSegment = null;
         }
-        int wanted = Math.max(1, seconds / 30);
-        int from = Math.max(0, segments.size() - wanted);
-        List<File> toSave = new ArrayList<>(segments.subList(from, segments.size()));
-        if (toSave.isEmpty()) {
-            bufferStatus = "Ainda não tem gravação suficiente. Espere alguns segundos.";
-            handler.postDelayed(this::startBufferRecording, 600);
+        final List<File> snapshot;
+        synchronized (segments) {
+            snapshot = new ArrayList<>(segments);
+        }
+        if (snapshot.isEmpty()) {
+            bufferStatus = "⚠️ Não salvou: ainda não tem nada gravado. "
+                    + "Toque em Começar a gravar, jogue um pouco e "
+                    + "salve de novo.";
+            toast(bufferStatus);
+            if (bufferOn) handler.postDelayed(this::startBufferRecording, 600);
             return;
         }
-        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.getDefault())
-                .format(new Date());
+        bufferSaving = true;
+        bufferStatus = "⏳ Salvando o replay de " + seconds
+                + " segundos na Galeria do aplicativo...";
+        toast(bufferStatus);
+        if (bufferOn) handler.postDelayed(this::startBufferRecording, 600);
         new Thread(() -> {
-            int saved = 0;
-            for (int i = 0; i < toSave.size(); i++) {
-                String name = "replay-" + stamp + "-" + seconds + "s-parte" + (i + 1) + ".mp4";
-                if (copyToGallery(toSave.get(i), name)) saved++;
+            List<File> selected = new ArrayList<>();
+            try {
+                // Espera os pedaços fecharem de verdade.
+                for (File segment : snapshot) waitStable(segment);
+                // Pega do mais novo para trás até juntar o tempo
+                // pedido (pela duração real de cada pedaço).
+                long totalMs = 0;
+                for (int i = snapshot.size() - 1; i >= 0; i--) {
+                    File segment = snapshot.get(i);
+                    if (!segment.exists() || segment.length() == 0) {
+                        continue;
+                    }
+                    selected.add(0, segment);
+                    long duration = VideoLibrary.durationMs(segment);
+                    totalMs += duration > 0 ? duration : SEGMENT_MS;
+                    if (totalMs >= seconds * 1000L) break;
+                }
+                if (selected.isEmpty()) {
+                    throw new Exception("os pedaços gravados sumiram "
+                            + "ou ficaram vazios");
+                }
+                protectedSegments.addAll(selected);
+                String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss",
+                        Locale.getDefault()).format(new Date());
+                File gallery = VideoLibrary.galleryDir(this);
+                File merged = new File(gallery,
+                        "replay-" + stamp + "-" + seconds + "s.mp4");
+                VideoLibrary.mergeSegments(selected, merged);
+                long savedMs = VideoLibrary.durationMs(merged);
+                if (stories) {
+                    File storiesFile = new File(gallery,
+                            "replay-" + stamp + "-" + seconds
+                                    + "s-stories.mp4");
+                    VideoLibrary.trimConvert(this, merged, 0, 0, true,
+                            storiesFile, new VideoLibrary.Callback() {
+                                @Override
+                                public void onDone(File file,
+                                                   String message) {
+                                    merged.delete();
+                                    bufferSaving = false;
+                                    protectedSegments.removeAll(selected);
+                                    bufferStatus = "✅ Replay salvo na "
+                                            + "Galeria do aplicativo ("
+                                            + VideoLibrary.formatDuration(
+                                            VideoLibrary.durationMs(file))
+                                            + ", Stories em pé). Abra a "
+                                            + "aba Galeria para cortar e "
+                                            + "mandar para a galeria do Quest.";
+                                    toast(bufferStatus);
+                                }
+
+                                @Override
+                                public void onError(String message) {
+                                    bufferSaving = false;
+                                    protectedSegments.removeAll(selected);
+                                    bufferStatus = "⚠️ O replay salvou "
+                                            + "no formato normal ("
+                                            + VideoLibrary.formatDuration(
+                                            savedMs)
+                                            + "), mas não deu para "
+                                            + "converter para Stories: "
+                                            + message
+                                            + " Ele está na aba Galeria.";
+                                    toast(bufferStatus);
+                                }
+                            });
+                    return;
+                }
+                bufferSaving = false;
+                protectedSegments.removeAll(selected);
+                bufferStatus = "✅ Replay salvo na Galeria do "
+                        + "aplicativo: " + VideoLibrary.formatDuration(savedMs)
+                        + " de vídeo. Abra a aba Galeria para cortar, "
+                        + "escolher o formato e mandar para a galeria "
+                        + "do Quest.";
+                toast(bufferStatus);
+            } catch (Exception e) {
+                // Não perde o vídeo em silêncio: guarda os pedaços
+                // na Galeria do app e avisa o motivo na tela.
+                int kept = 0;
+                try {
+                    String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss",
+                            Locale.getDefault()).format(new Date());
+                    File gallery = VideoLibrary.galleryDir(this);
+                    List<File> toKeep = selected.isEmpty()
+                            ? snapshot : selected;
+                    for (int i = 0; i < toKeep.size(); i++) {
+                        File part = toKeep.get(i);
+                        if (part.exists() && part.length() > 0) {
+                            VideoLibrary.copyFile(part, new File(gallery,
+                                    "replay-" + stamp + "-parte"
+                                            + (i + 1) + ".mp4"));
+                            kept++;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                bufferSaving = false;
+                protectedSegments.removeAll(selected);
+                bufferStatus = "⚠️ Não consegui juntar o replay num "
+                        + "vídeo só: " + e.getMessage() + ". "
+                        + (kept > 0
+                        ? "Guardei " + kept + " pedaço(s) na aba "
+                        + "Galeria para você não perder o vídeo."
+                        : "Nenhum pedaço pôde ser guardado.");
+                toast(bufferStatus);
             }
-            bufferStatus = saved > 0
-                    ? "Replay salvo na galeria: últimos " + seconds + " segundos ("
-                    + saved + (saved == 1 ? " arquivo)." : " arquivos, na ordem).")
-                    : "Não consegui salvar o replay na galeria.";
         }).start();
-        handler.postDelayed(this::startBufferRecording, 600);
     }
 
-    private boolean copyToGallery(File source, String displayName) {
-        try {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Video.Media.DISPLAY_NAME, displayName);
-            values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.put(MediaStore.Video.Media.RELATIVE_PATH,
-                        Environment.DIRECTORY_MOVIES + "/OBS Live VR");
+    // Espera o arquivo parar de crescer e abrir como vídeo (o
+    // gravador fecha o MP4 um pouco depois do stopRecord).
+    private void waitStable(File file) {
+        long lastSize = -1;
+        int stableChecks = 0;
+        for (int i = 0; i < 25; i++) {
+            if (!file.exists()) return;
+            long size = file.length();
+            if (size > 0 && size == lastSize
+                    && VideoLibrary.durationMs(file) > 0) {
+                if (++stableChecks >= 2) return;
+            } else {
+                stableChecks = 0;
             }
-            Uri uri = getContentResolver().insert(
-                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
-            if (uri == null) return false;
-            try (FileInputStream in = new FileInputStream(source);
-                 OutputStream out = getContentResolver().openOutputStream(uri)) {
-                if (out == null) return false;
-                byte[] buffer = new byte[65536];
-                int read;
-                while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+            lastSize = size;
+            try {
+                Thread.sleep(400);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
             }
-            return true;
-        } catch (Exception e) {
-            return false;
         }
     }
 
