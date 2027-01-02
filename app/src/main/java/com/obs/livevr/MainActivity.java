@@ -939,20 +939,20 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         replayCard.addView(recordRow);
         replayCard.addView(label("Qualidade da gravação:", 15,
                 Color.LTGRAY));
-        RadioGroup replayQuality = new RadioGroup(this);
-        replayQuality.setOrientation(LinearLayout.HORIZONTAL);
+        RadioGroup replayQualityGroup = new RadioGroup(this);
+        replayQualityGroup.setOrientation(LinearLayout.HORIZONTAL);
         rbReplayQuality720 = radio("720p");
         rbReplayQuality1080 = radio("1080p");
-        replayQuality.addView(rbReplayQuality720);
-        replayQuality.addView(rbReplayQuality1080);
+        replayQualityGroup.addView(rbReplayQuality720);
+        replayQualityGroup.addView(rbReplayQuality1080);
         boolean replayFullHd = "1080".equals(prefs.getString(
                 "replay_quality", prefs.getString("live_quality", "720")));
         rbReplayQuality1080.setChecked(replayFullHd);
         rbReplayQuality720.setChecked(!replayFullHd);
-        replayQuality.setOnCheckedChangeListener((group, checkedId) ->
+        replayQualityGroup.setOnCheckedChangeListener((group, checkedId) ->
                 prefs.edit().putString("replay_quality",
                         replayQuality()).apply());
-        replayCard.addView(replayQuality);
+        replayCard.addView(replayQualityGroup);
         replayCard.addView(label("Formato do vídeo salvo:", 15,
                 Color.LTGRAY));
         RadioGroup replayFormat = new RadioGroup(this);
@@ -1231,21 +1231,21 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         galleryEditor.addView(galleryFormat);
         galleryEditor.addView(label("Qualidade do vídeo:", 15,
                 Color.LTGRAY));
-        RadioGroup galleryQuality = new RadioGroup(this);
-        galleryQuality.setOrientation(LinearLayout.HORIZONTAL);
+        RadioGroup galleryQualityGroup = new RadioGroup(this);
+        galleryQualityGroup.setOrientation(LinearLayout.HORIZONTAL);
         rbGalleryQuality720 = radio("720p");
         rbGalleryQuality1080 = radio("1080p");
-        galleryQuality.addView(rbGalleryQuality720);
-        galleryQuality.addView(rbGalleryQuality1080);
+        galleryQualityGroup.addView(rbGalleryQuality720);
+        galleryQualityGroup.addView(rbGalleryQuality1080);
         boolean galleryFullHd = "1080".equals(prefs.getString(
                 "gallery_quality", prefs.getString("replay_quality",
                         prefs.getString("live_quality", "720"))));
         rbGalleryQuality1080.setChecked(galleryFullHd);
         rbGalleryQuality720.setChecked(!galleryFullHd);
-        galleryQuality.setOnCheckedChangeListener((group, checkedId) ->
+        galleryQualityGroup.setOnCheckedChangeListener((group, checkedId) ->
                 prefs.edit().putString("gallery_quality",
                         galleryQuality()).apply());
-        galleryEditor.addView(galleryQuality);
+        galleryEditor.addView(galleryQualityGroup);
         btGalleryExport = button(
                 "💾  Salvar corte e mandar para a galeria do Quest");
         stylePrimary(btGalleryExport);
