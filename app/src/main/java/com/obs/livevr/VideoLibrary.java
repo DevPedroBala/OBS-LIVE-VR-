@@ -395,8 +395,8 @@ public final class VideoLibrary {
                                                     + formatDuration(
                                                     durationMs(out))
                                                     + (stories
-                                                    ? ", em pé para Stories."
-                                                    : ", formato normal.")));
+                                                    ? ", em pé."
+                                                    : ", deitado.")));
                                 } catch (Exception e) {
                                     main.post(() -> callback.onError(
                                             "O corte terminou, mas o "

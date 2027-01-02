@@ -937,8 +937,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 Color.LTGRAY));
         RadioGroup replayFormat = new RadioGroup(this);
         replayFormat.setOrientation(LinearLayout.HORIZONTAL);
-        rbReplayNormal = radio("Normal (deitado)");
-        rbReplayStories = radio("Stories Instagram (em pé 9:16)");
+        rbReplayNormal = radio("Deitado");
+        rbReplayStories = radio("Em pé");
         replayFormat.addView(rbReplayNormal);
         replayFormat.addView(rbReplayStories);
         boolean storiesFormat = "stories".equals(
@@ -1132,8 +1132,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         galleryCard.addView(section("Vídeos salvos no aplicativo"));
         galleryCard.addView(label("Aqui ficam os replays que você "
                 + "salvou. Toque em Cortar/configurar, escolha onde "
-                + "começa e onde termina, o formato (normal ou "
-                + "Stories em pé) e toque em salvar: aí sim o vídeo "
+                + começa e onde termina, o formato (deitado ou "
+                + em pé) e toque em salvar: aí sim o vídeo "
                 + "vai para a galeria do Quest.", 14, Color.LTGRAY));
         tvGalleryStatus = label("", 16, Color.rgb(160, 210, 255));
         galleryCard.addView(tvGalleryStatus);
@@ -1200,8 +1200,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         galleryEditor.addView(label("Formato:", 15, Color.LTGRAY));
         RadioGroup galleryFormat = new RadioGroup(this);
         galleryFormat.setOrientation(LinearLayout.HORIZONTAL);
-        rbGalleryNormal = radio("Normal (deitado)");
-        rbGalleryStories = radio("Stories Instagram (em pé 9:16)");
+        rbGalleryNormal = radio("Deitado");
+        rbGalleryStories = radio("Em pé");
         galleryFormat.addView(rbGalleryNormal);
         galleryFormat.addView(rbGalleryStories);
         rbGalleryStories.setChecked(storiesFormat);
@@ -2043,7 +2043,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 base + "-corte" + stamp
                         + (stories ? "-stories" : "") + ".mp4");
         tvGalleryStatus.setText("⏳ Cortando"
-                + (stories ? " e convertendo para Stories em pé" : "")
+                + (stories ? " e convertendo para em pé" : "")
                 + "... pode demorar um pouco, não feche o aplicativo.");
         VideoLibrary.trimConvert(this, gallerySelected,
                 startSec * 1000L, endSec * 1000L, stories, out,

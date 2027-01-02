@@ -638,7 +638,7 @@ public class LiveService extends Service {
                                             + "Galeria do aplicativo ("
                                             + VideoLibrary.formatDuration(
                                             VideoLibrary.durationMs(file))
-                                            + ", Stories em pé). Abra a "
+                                            + ", em pé). Abra a "
                                             + "aba Galeria para cortar e "
                                             + "mandar para a galeria do Quest.";
                                     toast(bufferStatus);
@@ -653,7 +653,7 @@ public class LiveService extends Service {
                                             + VideoLibrary.formatDuration(
                                             savedMs)
                                             + "), mas não deu para "
-                                            + "converter para Stories: "
+                                            + "converter para em pé: "
                                             + message
                                             + " Ele está na aba Galeria.";
                                     toast(bufferStatus);
