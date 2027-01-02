@@ -109,4 +109,8 @@ dependencies {
     implementation files(sherpaAar)
     implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.24'
     implementation 'org.apache.commons:commons-compress:1.26.2'
+    // Cortar o replay e converter para Stories (9:16) na Galeria
+    // do aplicativo (Media3 Transformer, Apache 2.0).
+    implementation 'androidx.media3:media3-transformer:1.5.1'
+    implementation 'androidx.media3:media3-effect:1.5.1'
 }

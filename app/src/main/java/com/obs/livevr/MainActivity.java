@@ -35,9 +35,12 @@ import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.VideoView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -175,6 +178,27 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private ViewGroup voiceOptions;
     private TextView tvStatus;
     private TextView tvBuffer;
+    private TextView tvBufferState;
+    private Button btBufferStart;
+    private Button btBufferStop;
+    private RadioButton rbReplayNormal;
+    private RadioButton rbReplayStories;
+    // Galeria do aplicativo: vídeos salvos, corte e formato.
+    private LinearLayout galleryList;
+    private TextView tvGalleryStatus;
+    private LinearLayout galleryEditor;
+    private TextView tvGalleryEditorTitle;
+    private VideoView galleryPreview;
+    private SeekBar seekTrimStart;
+    private SeekBar seekTrimEnd;
+    private TextView tvTrimStart;
+    private TextView tvTrimEnd;
+    private RadioButton rbGalleryNormal;
+    private RadioButton rbGalleryStories;
+    private Button btGalleryExport;
+    private File gallerySelected;
+    private long gallerySelectedDurationMs;
+    private boolean galleryBusy;
     private TextView tvChat;
     private Button btViewChat;
     private android.view.View chatPanel;
@@ -255,7 +279,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 Color.rgb(170, 205, 220)));
         // Barra esquerda: cada item abre a sua página no centro.
         String[] navLabels = {"⌂   Início", "👤   Conta",
-                "▶   Fazer live", "💬   Chat", "⏪   Replay"};
+                "▶   Fazer live", "💬   Chat", "⏪   Replay",
+                "🖼   Galeria"};
         navButtons = new Button[navLabels.length];
         for (int i = 0; i < navLabels.length; i++) {
             final int page = i;
@@ -281,7 +306,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         // Uma página por item da barra esquerda; só a escolhida fica
         // visível no centro. Os cartões atuais moram cada um na sua
         // página, então nenhuma função some na reorganização.
-        pages = new LinearLayout[5];
+        pages = new LinearLayout[6];
         for (int i = 0; i < pages.length; i++) {
             pages[i] = new LinearLayout(this);
             pages[i].setOrientation(LinearLayout.VERTICAL);
@@ -293,6 +318,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         LinearLayout pageLive = pages[2];
         LinearLayout pageChat = pages[3];
         LinearLayout pageReplay = pages[4];
+        LinearLayout pageGallery = pages[5];
 
         // Página principal totalmente nova: logo em destaque num
         // painel azul/preto, boas-vindas, conta, botão grande para
@@ -853,26 +879,86 @@ public class MainActivity extends Activity implements ChatReader.Listener {
 
         LinearLayout replayCard = card();
         replayCard.addView(section("Replay (gravação em segundo plano)"));
-        replayCard.addView(label("Igual ao PS5/Xbox: grava o tempo todo e você salva "
-                + "os últimos segundos quando acontecer algo legal, mesmo sem live.",
-                14, Color.LTGRAY));
-        Button btBuffer = button("Ativar replay");
-        btBuffer.setOnClickListener(v -> requestCapture(REQ_CAPTURE_BUFFER));
-        replayCard.addView(btBuffer);
+        replayCard.addView(label("Igual ao PS5/Xbox: comece a gravar, "
+                + "jogue, e quando acontecer algo legal salve os "
+                + "últimos 30 segundos, 1 minuto ou 3 minutos. O "
+                + "vídeo fica primeiro na Galeria do aplicativo — "
+                + "não vai direto para a galeria do Quest. Lá você "
+                + "corta, escolhe o formato e só então manda para a "
+                + "galeria do aparelho.", 14, Color.LTGRAY));
+        tvBufferState = label("⚪ Parado — não está gravando.", 20,
+                Color.rgb(255, 214, 90));
+        tvBufferState.setTypeface(Typeface.DEFAULT_BOLD);
+        replayCard.addView(tvBufferState);
+        LinearLayout recordRow = new LinearLayout(this);
+        recordRow.setOrientation(LinearLayout.HORIZONTAL);
+        btBufferStart = button("●  Começar a gravar");
+        btBufferStart.setOnClickListener(v -> {
+            if (LiveService.bufferOn) {
+                Toast.makeText(this, "Já está gravando o replay.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (LiveService.streaming) {
+                Intent svc = new Intent(this, LiveService.class);
+                svc.setAction("BUFFER_START_LIVE");
+                startService(svc);
+                Toast.makeText(this, "Começou a gravar o replay "
+                        + "junto com a live.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            requestCapture(REQ_CAPTURE_BUFFER);
+        });
+        LinearLayout.LayoutParams recordHalf = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        recordHalf.setMargins(0, 8, 8, 8);
+        btBufferStart.setLayoutParams(recordHalf);
+        recordRow.addView(btBufferStart);
+        btBufferStop = button("■  Parar de gravar");
+        btBufferStop.setOnClickListener(v -> {
+            if (!LiveService.bufferOn) {
+                Toast.makeText(this, "Não está gravando.",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            Intent svc = new Intent(this, LiveService.class);
+            svc.setAction("BUFFER_STOP");
+            startService(svc);
+            Toast.makeText(this, "Gravação parada. O que gravou "
+                    + "ficou guardado para salvar.", Toast.LENGTH_LONG).show();
+        });
+        LinearLayout.LayoutParams recordHalf2 = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        recordHalf2.setMargins(8, 8, 0, 8);
+        btBufferStop.setLayoutParams(recordHalf2);
+        recordRow.addView(btBufferStop);
+        replayCard.addView(recordRow);
+        replayCard.addView(label("Formato do vídeo salvo:", 15,
+                Color.LTGRAY));
+        RadioGroup replayFormat = new RadioGroup(this);
+        replayFormat.setOrientation(LinearLayout.HORIZONTAL);
+        rbReplayNormal = radio("Normal (deitado)");
+        rbReplayStories = radio("Stories Instagram (em pé 9:16)");
+        replayFormat.addView(rbReplayNormal);
+        replayFormat.addView(rbReplayStories);
+        boolean storiesFormat = "stories".equals(
+                prefs.getString("replay_format", "normal"));
+        rbReplayStories.setChecked(storiesFormat);
+        rbReplayNormal.setChecked(!storiesFormat);
+        replayFormat.setOnCheckedChangeListener((group, checkedId) ->
+                applyReplayFormat(rbReplayStories.isChecked()));
+        replayCard.addView(replayFormat);
         LinearLayout saveRow = new LinearLayout(this);
         saveRow.setOrientation(LinearLayout.HORIZONTAL);
         saveRow.addView(saveButton("Salvar 30s", 30));
         saveRow.addView(saveButton("Salvar 1 min", 60));
         saveRow.addView(saveButton("Salvar 3 min", 180));
         replayCard.addView(saveRow);
-        Button btBufferOff = button("Desativar replay");
-        btBufferOff.setOnClickListener(v -> {
-            Intent svc = new Intent(this, LiveService.class);
-            svc.setAction("BUFFER_STOP");
-            startService(svc);
-        });
-        replayCard.addView(btBufferOff);
-        tvBuffer = label(LiveService.bufferStatus, 15, Color.rgb(160, 210, 255));
+        Button btOpenGallery = button("🖼  Abrir a Galeria do aplicativo");
+        btOpenGallery.setOnClickListener(v -> showPage(5));
+        replayCard.addView(btOpenGallery);
+        tvBuffer = label(LiveService.bufferStatus, 16,
+                Color.rgb(160, 210, 255));
         replayCard.addView(tvBuffer);
 
         pageChat.addView(groupHeader("CHAT DA LIVE"));
@@ -1041,6 +1127,98 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         pageReplay.addView(groupHeader("REPLAY"));
         pageReplay.addView(replayCard);
 
+        pageGallery.addView(groupHeader("GALERIA DO APLICATIVO"));
+        LinearLayout galleryCard = card();
+        galleryCard.addView(section("Vídeos salvos no aplicativo"));
+        galleryCard.addView(label("Aqui ficam os replays que você "
+                + "salvou. Toque em Cortar/configurar, escolha onde "
+                + "começa e onde termina, o formato (normal ou "
+                + "Stories em pé) e toque em salvar: aí sim o vídeo "
+                + "vai para a galeria do Quest.", 14, Color.LTGRAY));
+        tvGalleryStatus = label("", 16, Color.rgb(160, 210, 255));
+        galleryCard.addView(tvGalleryStatus);
+        galleryList = new LinearLayout(this);
+        galleryList.setOrientation(LinearLayout.VERTICAL);
+        galleryCard.addView(galleryList);
+        pageGallery.addView(galleryCard);
+
+        galleryEditor = card();
+        galleryEditor.setVisibility(android.view.View.GONE);
+        tvGalleryEditorTitle = section("Cortar vídeo");
+        galleryEditor.addView(tvGalleryEditorTitle);
+        galleryPreview = new VideoView(this);
+        galleryEditor.addView(galleryPreview,
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 420));
+        LinearLayout previewRow = new LinearLayout(this);
+        previewRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button btPreviewPlay = button("▶  Assistir");
+        btPreviewPlay.setOnClickListener(v -> {
+            if (gallerySelected == null) return;
+            galleryPreview.seekTo(seekTrimStart.getProgress() * 1000);
+            galleryPreview.start();
+        });
+        btPreviewPlay.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        previewRow.addView(btPreviewPlay);
+        Button btPreviewPause = button("⏸  Pausar");
+        btPreviewPause.setOnClickListener(v -> galleryPreview.pause());
+        btPreviewPause.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        previewRow.addView(btPreviewPause);
+        galleryEditor.addView(previewRow);
+        tvTrimStart = label("Começa em: 0:00", 16, Color.WHITE);
+        galleryEditor.addView(tvTrimStart);
+        seekTrimStart = new SeekBar(this);
+        seekTrimStart.setMinHeight(70);
+        galleryEditor.addView(seekTrimStart);
+        tvTrimEnd = label("Termina em: 0:00", 16, Color.WHITE);
+        galleryEditor.addView(tvTrimEnd);
+        seekTrimEnd = new SeekBar(this);
+        seekTrimEnd.setMinHeight(70);
+        galleryEditor.addView(seekTrimEnd);
+        SeekBar.OnSeekBarChangeListener trimListener =
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar bar,
+                                                  int progress,
+                                                  boolean fromUser) {
+                        updateTrimLabels();
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(SeekBar bar) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(SeekBar bar) {
+                        galleryPreview.seekTo(bar.getProgress() * 1000);
+                    }
+                };
+        seekTrimStart.setOnSeekBarChangeListener(trimListener);
+        seekTrimEnd.setOnSeekBarChangeListener(trimListener);
+        galleryEditor.addView(label("Formato:", 15, Color.LTGRAY));
+        RadioGroup galleryFormat = new RadioGroup(this);
+        galleryFormat.setOrientation(LinearLayout.HORIZONTAL);
+        rbGalleryNormal = radio("Normal (deitado)");
+        rbGalleryStories = radio("Stories Instagram (em pé 9:16)");
+        galleryFormat.addView(rbGalleryNormal);
+        galleryFormat.addView(rbGalleryStories);
+        rbGalleryStories.setChecked(storiesFormat);
+        rbGalleryNormal.setChecked(!storiesFormat);
+        galleryFormat.setOnCheckedChangeListener((group, checkedId) ->
+                applyReplayFormat(rbGalleryStories.isChecked()));
+        galleryEditor.addView(galleryFormat);
+        btGalleryExport = button(
+                "💾  Salvar corte e mandar para a galeria do Quest");
+        stylePrimary(btGalleryExport);
+        btGalleryExport.setOnClickListener(v -> exportGalleryVideo());
+        galleryEditor.addView(btGalleryExport);
+        Button btGalleryDelete = button("🗑  Apagar este vídeo do aplicativo");
+        btGalleryDelete.setOnClickListener(v -> confirmDeleteGalleryVideo());
+        galleryEditor.addView(btGalleryDelete);
+        pageGallery.addView(galleryEditor);
+
         mainScroll = new ScrollView(this);
         mainScroll.addView(root);
         shell.addView(mainScroll, new LinearLayout.LayoutParams(0,
@@ -1136,6 +1314,12 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         styleOptionGroup(new RadioButton[]{rbVoiceVolLow,
                 rbVoiceVolNormal, rbVoiceVolHigh},
                 Color.rgb(12, 70, 160), Color.rgb(90, 180, 255));
+        styleOptionGroup(new RadioButton[]{rbReplayNormal,
+                rbReplayStories}, Color.rgb(12, 70, 160),
+                Color.rgb(90, 180, 255));
+        styleOptionGroup(new RadioButton[]{rbGalleryNormal,
+                rbGalleryStories}, Color.rgb(12, 70, 160),
+                Color.rgb(90, 180, 255));
         refreshPlatform();
         applyChatMode();
         applyVoiceGender();
@@ -1356,7 +1540,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                         + "Broadcasting Suite.\n"
                         + "4. Em OAuth Redirect URLs, coloque estas "
                         + "duas linhas:\n"
-                        + "obslivevr://twitch-auth\n"
+                        + "https://obs-live-vr-auth.domsshub.workers.dev/twitch-auth\n"
                         + "https://www.twitch.tv/activate\n"
                         + "5. Copie o Client ID que aparecer e cole "
                         + "no campo ID do aplicativo da Twitch aqui "
@@ -1685,13 +1869,273 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         startActivity(Intent.createChooser(intent, "Compartilhar link da live"));
     }
 
+    // Formato escolhido vale para o replay e para o corte da
+    // Galeria (mesma preferência, os dois lugares sincronizados).
+    private void applyReplayFormat(boolean stories) {
+        prefs.edit().putString("replay_format",
+                stories ? "stories" : "normal").apply();
+        if (rbReplayStories != null
+                && rbReplayStories.isChecked() != stories) {
+            rbReplayStories.setChecked(stories);
+            rbReplayNormal.setChecked(!stories);
+        }
+        if (rbGalleryStories != null
+                && rbGalleryStories.isChecked() != stories) {
+            rbGalleryStories.setChecked(stories);
+            rbGalleryNormal.setChecked(!stories);
+        }
+    }
+
+    private void refreshGallery() {
+        if (galleryList == null) return;
+        galleryList.removeAllViews();
+        java.util.List<File> videos = VideoLibrary.listVideos(this);
+        if (videos.isEmpty()) {
+            galleryList.addView(label("Nenhum vídeo ainda. Na aba "
+                    + "Replay, comece a gravar, jogue e salve os "
+                    + "últimos 30s, 1 min ou 3 min — o vídeo aparece "
+                    + "aqui.", 16, Color.LTGRAY));
+            return;
+        }
+        for (File video : videos) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(16, 14, 16, 14);
+            row.setBackground(rounded(Color.rgb(4, 10, 20),
+                    Color.rgb(35, 80, 140), 24, 2));
+            LinearLayout.LayoutParams rowParams =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowParams.setMargins(0, 8, 0, 8);
+            row.setLayoutParams(rowParams);
+            ImageView thumb = new ImageView(this);
+            Bitmap frame = VideoLibrary.thumbnail(video);
+            if (frame != null) thumb.setImageBitmap(frame);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            row.addView(thumb, new LinearLayout.LayoutParams(300, 170));
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setPadding(24, 0, 0, 0);
+            TextView name = label(video.getName(), 17, Color.WHITE);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            info.addView(name);
+            long duration = VideoLibrary.durationMs(video);
+            info.addView(label("Duração: "
+                    + (duration > 0
+                    ? VideoLibrary.formatDuration(duration)
+                    : "não deu para ler")
+                    + "  •  " + VideoLibrary.formatSize(video.length())
+                    + "  •  " + new java.text.SimpleDateFormat(
+                    "dd/MM HH:mm", Locale.getDefault()).format(
+                    new java.util.Date(video.lastModified())),
+                    15, Color.LTGRAY));
+            Button btOpen = button("✂  Cortar / configurar");
+            btOpen.setOnClickListener(v -> openGalleryEditor(video));
+            info.addView(btOpen);
+            row.addView(info, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            galleryList.addView(row);
+        }
+    }
+
+    private void openGalleryEditor(File video) {
+        gallerySelected = video;
+        gallerySelectedDurationMs = VideoLibrary.durationMs(video);
+        int durationSec = (int) Math.max(1,
+                gallerySelectedDurationMs / 1000);
+        tvGalleryEditorTitle.setText("Cortar: " + video.getName());
+        seekTrimStart.setMax(durationSec);
+        seekTrimEnd.setMax(durationSec);
+        seekTrimStart.setProgress(0);
+        seekTrimEnd.setProgress(durationSec);
+        updateTrimLabels();
+        galleryPreview.setVideoPath(video.getAbsolutePath());
+        galleryPreview.seekTo(0);
+        galleryEditor.setVisibility(android.view.View.VISIBLE);
+        tvGalleryStatus.setText("Vídeo aberto abaixo: arraste onde "
+                + "começa e onde termina, escolha o formato e salve.");
+        if (mainScroll != null) {
+            mainScroll.post(() -> mainScroll.smoothScrollTo(0,
+                    galleryEditor.getTop()));
+        }
+    }
+
+    private void updateTrimLabels() {
+        if (tvTrimStart == null || seekTrimStart == null) return;
+        int start = seekTrimStart.getProgress();
+        int end = seekTrimEnd.getProgress();
+        tvTrimStart.setText("Começa em: "
+                + VideoLibrary.formatDuration(start * 1000L));
+        tvTrimEnd.setText("Termina em: "
+                + VideoLibrary.formatDuration(end * 1000L)
+                + "  (corte de "
+                + VideoLibrary.formatDuration(
+                Math.max(0, end - start) * 1000L) + ")");
+    }
+
+    // Salvar o corte: gera o vídeo cortado/no formato escolhido,
+    // guarda na Galeria do app e manda para a galeria do Quest,
+    // conferindo. Se qualquer passo falhar, avisa com o motivo e
+    // o original continua guardado aqui.
+    private void exportGalleryVideo() {
+        if (galleryBusy) {
+            Toast.makeText(this, "Já estou processando um vídeo. "
+                    + "Espere terminar.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (gallerySelected == null || !gallerySelected.exists()) {
+            tvGalleryStatus.setText("⚠️ Abra um vídeo da lista primeiro.");
+            return;
+        }
+        int startSec = seekTrimStart.getProgress();
+        int endSec = seekTrimEnd.getProgress();
+        if (endSec <= startSec) {
+            tvGalleryStatus.setText("⚠️ O fim precisa ser depois do "
+                    + "começo. Arraste as barrinhas e tente de novo.");
+            Toast.makeText(this, "O fim precisa ser depois do começo.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        boolean stories = rbGalleryStories.isChecked();
+        boolean wholeVideo = startSec == 0
+                && endSec * 1000L >= gallerySelectedDurationMs - 1000;
+        galleryBusy = true;
+        btGalleryExport.setEnabled(false);
+        galleryPreview.pause();
+        if (wholeVideo && !stories) {
+            tvGalleryStatus.setText("⏳ Mandando o vídeo inteiro para "
+                    + "a galeria do Quest...");
+            File source = gallerySelected;
+            new Thread(() -> {
+                try {
+                    VideoLibrary.exportToQuestGallery(this, source);
+                    runOnUiThread(() -> {
+                        galleryBusy = false;
+                        btGalleryExport.setEnabled(true);
+                        tvGalleryStatus.setText("✅ Pronto! O vídeo foi "
+                                + "para a galeria do Quest (pasta OBS "
+                                + "Live VR) e continua guardado aqui "
+                                + "também.");
+                        Toast.makeText(this, "Vídeo salvo na galeria "
+                                + "do Quest.", Toast.LENGTH_LONG).show();
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> {
+                        galleryBusy = false;
+                        btGalleryExport.setEnabled(true);
+                        tvGalleryStatus.setText("⚠️ Não consegui mandar "
+                                + "para a galeria do Quest: "
+                                + e.getMessage()
+                                + " O vídeo continua guardado aqui.");
+                        Toast.makeText(this, "Não consegui mandar para "
+                                + "a galeria do Quest. Veja o aviso na "
+                                + "tela.", Toast.LENGTH_LONG).show();
+                    });
+                }
+            }).start();
+            return;
+        }
+        String base = gallerySelected.getName().replace(".mp4", "");
+        String stamp = new java.text.SimpleDateFormat("HHmmss",
+                Locale.getDefault()).format(new java.util.Date());
+        File out = new File(VideoLibrary.galleryDir(this),
+                base + "-corte" + stamp
+                        + (stories ? "-stories" : "") + ".mp4");
+        tvGalleryStatus.setText("⏳ Cortando"
+                + (stories ? " e convertendo para Stories em pé" : "")
+                + "... pode demorar um pouco, não feche o aplicativo.");
+        VideoLibrary.trimConvert(this, gallerySelected,
+                startSec * 1000L, endSec * 1000L, stories, out,
+                new VideoLibrary.Callback() {
+                    @Override
+                    public void onDone(File file, String message) {
+                        tvGalleryStatus.setText("⏳ " + message
+                                + " Mandando para a galeria do Quest...");
+                        new Thread(() -> {
+                            try {
+                                VideoLibrary.exportToQuestGallery(
+                                        MainActivity.this, file);
+                                runOnUiThread(() -> {
+                                    galleryBusy = false;
+                                    btGalleryExport.setEnabled(true);
+                                    tvGalleryStatus.setText("✅ Pronto! "
+                                            + message
+                                            + " Foi para a galeria do "
+                                            + "Quest (pasta OBS Live VR) "
+                                            + "e o corte ficou guardado "
+                                            + "aqui também.");
+                                    Toast.makeText(MainActivity.this,
+                                            "Corte salvo na galeria do Quest.",
+                                            Toast.LENGTH_LONG).show();
+                                    refreshGallery();
+                                });
+                            } catch (Exception e) {
+                                runOnUiThread(() -> {
+                                    galleryBusy = false;
+                                    btGalleryExport.setEnabled(true);
+                                    tvGalleryStatus.setText("⚠️ O corte "
+                                            + "ficou pronto e guardado "
+                                            + "aqui, mas não consegui "
+                                            + "mandar para a galeria do "
+                                            + "Quest: " + e.getMessage());
+                                    refreshGallery();
+                                });
+                            }
+                        }).start();
+                    }
+
+                    @Override
+                    public void onError(String message) {
+                        galleryBusy = false;
+                        btGalleryExport.setEnabled(true);
+                        tvGalleryStatus.setText("⚠️ " + message
+                                + " O vídeo original continua guardado "
+                                + "aqui, sem alteração.");
+                        Toast.makeText(MainActivity.this, message,
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+    }
+
+    private void confirmDeleteGalleryVideo() {
+        if (gallerySelected == null) return;
+        File video = gallerySelected;
+        new AlertDialog.Builder(this)
+                .setTitle("Apagar do aplicativo?")
+                .setMessage("Apagar " + video.getName()
+                        + " da Galeria do aplicativo? Se ele já foi "
+                        + "para a galeria do Quest, lá ele continua.")
+                .setPositiveButton("Apagar", (dialog, which) -> {
+                    galleryPreview.stopPlayback();
+                    if (video.delete()) {
+                        gallerySelected = null;
+                        galleryEditor.setVisibility(
+                                android.view.View.GONE);
+                        tvGalleryStatus.setText("Vídeo apagado do "
+                                + "aplicativo.");
+                        refreshGallery();
+                    } else {
+                        tvGalleryStatus.setText("⚠️ Não consegui apagar "
+                                + "o vídeo.");
+                    }
+                })
+                .setNegativeButton("Cancelar", null)
+                .show();
+    }
+
     private Button saveButton(String text, int seconds) {
         Button button = button(text);
         button.setOnClickListener(v -> {
             Intent svc = new Intent(this, LiveService.class);
             svc.setAction("SAVE_REPLAY");
             svc.putExtra("seconds", seconds);
+            svc.putExtra("stories", rbReplayStories != null
+                    && rbReplayStories.isChecked());
             startService(svc);
+            Toast.makeText(this, "Salvando o replay de " + seconds
+                    + " segundos na Galeria do aplicativo...",
+                    Toast.LENGTH_LONG).show();
         });
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -2434,6 +2878,22 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }
         tvStatus.setText(text);
         tvBuffer.setText(LiveService.bufferStatus);
+        if (tvBufferState != null) {
+            if (LiveService.bufferSaving) {
+                tvBufferState.setText("⏳ Salvando o replay...");
+            } else if (LiveService.bufferOn) {
+                long elapsed = LiveService.bufferStartedAt > 0
+                        ? (System.currentTimeMillis()
+                        - LiveService.bufferStartedAt) / 1000 : 0;
+                tvBufferState.setText("🔴 Gravando há "
+                        + VideoLibrary.formatDuration(elapsed * 1000)
+                        + " — guardando os últimos 3 minutos.");
+            } else {
+                tvBufferState.setText("⚪ Parado — não está gravando.");
+            }
+            btBufferStart.setEnabled(!LiveService.bufferOn);
+            btBufferStop.setEnabled(LiveService.bufferOn);
+        }
         // Estado da live visível no Início e na barra esquerda, em
         // qualquer página, mesmo trocando de página ao vivo.
         if (tvHomeLive != null) tvHomeLive.setText(text);
@@ -2441,7 +2901,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             tvSideLive.setText(LiveService.streaming
                     ? "● AO VIVO" + (LiveService.startedAt > 0
                     ? text.substring(text.lastIndexOf("•")) : "")
-                    : "");
+                    : LiveService.bufferOn ? "🔴 Gravando replay" : "");
         }
     }
 
@@ -3098,6 +3558,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         // cada 30 segundos enquanto estiver nele.
         handler.removeCallbacks(liveNowRefresh);
         if (page == 0) handler.post(liveNowRefresh);
+        if (page == 5) refreshGallery();
     }
 
     private void styleNav(Button button, boolean selected) {

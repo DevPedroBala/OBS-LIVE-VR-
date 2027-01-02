@@ -10,9 +10,22 @@
 //   GET  /privacidade       política de privacidade
 //   GET  /termos            termos de uso
 //   GET  /health            { ok, configured } sem nenhum segredo
+//   GET  /twitch-auth       volta do login da Twitch (a Twitch exige
+//                           redirect https; esta pagina so repassa o
+//                           fragmento para o aplicativo no Quest)
 //   POST /auth/device-code  pede o código que a pessoa digita no celular
 //   POST /auth/token        consulta se o código já foi autorizado
 //   POST /auth/refresh      renova o token de acesso
+//   POST /live/register     anuncia live pública na lista do app
+//   POST /live/heartbeat    mantém o anúncio enquanto está ao vivo
+//   POST /live/remove       tira o anúncio ao encerrar
+//   GET  /live/list         lista "Ao vivo agora" (só dados públicos)
+//
+// A lista guarda somente dados públicos da live (nome do canal,
+// título, plataforma, link público e horário de início) num KV com
+// expiração curta: sem heartbeat por 3 minutos, sai sozinha. Nada de
+// token, chave ou e-mail. Live privada/não listada nunca é anunciada
+// (o aplicativo só anuncia live pública, e a pessoa pode esconder).
 //
 // Protecoes: escopo fixo, tipos de concessão fixos, corpo pequeno,
 // campos validados, nenhuma resposta contem o segredo e nenhum token e
@@ -169,6 +182,121 @@ async function handleAuth(request, env, pathname) {
   return json({ error: "nao_encontrado" }, 404);
 }
 
+// ---------- Lista "Ao vivo agora" (presença de live pública) ----------
+
+const PRESENCE_TTL_SECONDS = 180; // sem heartbeat, sai da lista
+const PRESENCE_PREFIX = "live:";
+
+function cleanText(value, maxLength) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001f\u007f]/g, " ").trim()
+    .slice(0, maxLength);
+}
+
+function validPresence(body) {
+  if (!body || typeof body !== "object") return null;
+  const id = typeof body.id === "string" ? body.id : "";
+  if (!/^[A-Za-z0-9-]{16,64}$/.test(id)) return null;
+  const platform = body.platform === "twitch" ? "twitch"
+    : body.platform === "youtube" ? "youtube" : "";
+  if (!platform) return null;
+  const url = typeof body.url === "string" ? body.url.trim() : "";
+  // Só link público do YouTube ou da Twitch, formato fechado.
+  const urlOk = platform === "youtube"
+    ? /^https:\/\/(www\.)?youtube\.com\/watch\?v=[A-Za-z0-9_-]{6,20}$/.test(url)
+    : /^https:\/\/(www\.)?twitch\.tv\/[A-Za-z0-9_]{3,30}$/.test(url);
+  if (!urlOk) return null;
+  const channel = cleanText(body.channel, 80);
+  if (!channel) return null;
+  const title = cleanText(body.title, 140);
+  let startedAt = Number(body.startedAt);
+  const now = Date.now();
+  if (!Number.isFinite(startedAt) || startedAt > now + 5 * 60000
+      || startedAt < now - 24 * 3600000) {
+    startedAt = now;
+  }
+  return { id, channel, title, platform, url, startedAt };
+}
+
+async function handleLive(request, env, pathname) {
+  if (request.headers.get("x-obs-live-vr") !== "1") {
+    return json({ error: "aplicativo_nao_reconhecido" }, 403);
+  }
+  if (!env.PRESENCE) {
+    return json({ error: "lista_indisponivel" }, 503);
+  }
+
+  if (pathname === "/live/list") {
+    if (request.method !== "GET") {
+      return json({ error: "metodo_nao_permitido" }, 405);
+    }
+    if (rateLimited(request, 60)) {
+      return json({ error: "muitas_tentativas" }, 429);
+    }
+    const listed = await env.PRESENCE.list({ prefix: PRESENCE_PREFIX });
+    const now = Date.now();
+    const lives = [];
+    for (const key of listed.keys.slice(0, 100)) {
+      const raw = await env.PRESENCE.get(key.name);
+      if (!raw) continue;
+      try {
+        const item = JSON.parse(raw);
+        // Cinto e suspensório além do TTL do KV.
+        if (now - Number(item.updatedAt || 0) > PRESENCE_TTL_SECONDS * 1000) {
+          continue;
+        }
+        lives.push({
+          channel: item.channel,
+          title: item.title,
+          platform: item.platform,
+          url: item.url,
+          startedAt: item.startedAt,
+        });
+      } catch (_) {
+        // Registro estragado não derruba a lista.
+      }
+    }
+    lives.sort((a, b) => b.startedAt - a.startedAt);
+    return json({ lives: lives.slice(0, 50) });
+  }
+
+  if (request.method !== "POST") {
+    return json({ error: "metodo_nao_permitido" }, 405);
+  }
+  if (rateLimited(request, 30)) {
+    return json({ error: "muitas_tentativas" }, 429);
+  }
+  let body;
+  try {
+    body = await readJson(request);
+  } catch (_) {
+    return json({ error: "pedido_invalido" }, 400);
+  }
+
+  if (pathname === "/live/remove") {
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!/^[A-Za-z0-9-]{16,64}$/.test(id)) {
+      return json({ error: "pedido_invalido" }, 400);
+    }
+    await env.PRESENCE.delete(PRESENCE_PREFIX + id);
+    return json({ ok: true });
+  }
+
+  if (pathname === "/live/register" || pathname === "/live/heartbeat") {
+    const presence = validPresence(body);
+    if (!presence) return json({ error: "pedido_invalido" }, 400);
+    const { id, ...publicData } = presence;
+    await env.PRESENCE.put(
+      PRESENCE_PREFIX + id,
+      JSON.stringify({ ...publicData, updatedAt: Date.now() }),
+      { expirationTtl: PRESENCE_TTL_SECONDS },
+    );
+    return json({ ok: true });
+  }
+
+  return json({ error: "nao_encontrado" }, 404);
+}
+
 const PAGE_STYLE = `body{font-family:system-ui,Arial,sans-serif;background:#05070d;color:#eaf2ff;`
   + `margin:0;padding:32px 20px;line-height:1.6}main{max-width:820px;margin:auto}`
   + `h1{color:#6db9ff}a{color:#6db9ff}.card{background:#0b1220;border:1px solid #1d4e89;`
@@ -252,6 +380,19 @@ const PRIVACY = page("Política de privacidade", `
   lugar. A chave de transmissão manual e a chave da Twitch, quando a pessoa
   as cola, também ficam somente no aparelho.</p>
 
+  <h2>Lista "Ao vivo agora"</h2>
+  <p>A tela inicial do aplicativo mostra quem está fazendo live pública
+  pelo OBS Live VR naquele momento. Para isso, quando a pessoa inicia uma
+  live <strong>pública</strong>, o aplicativo envia ao servidor do OBS Live
+  VR somente dados públicos da live: nome do canal, título, plataforma
+  (YouTube ou Twitch), link público e horário de início. Esses dados
+  aparecem para outras pessoas que usam o aplicativo, para elas poderem
+  assistir. Live privada ou não listada nunca entra na lista, e na tela
+  Fazer live existe a opção de esconder a própria live da lista. Ao
+  encerrar a live o anúncio é apagado; se o aplicativo fechar sem avisar,
+  ele some sozinho em poucos minutos. Nenhum token, chave ou e-mail é
+  enviado para a lista.</p>
+
   <h2>Compartilhamento</h2>
   <p>Os dados são compartilhados somente com o Google/YouTube (para criar a
   live e ler o chat, conforme a autorização dada) e, quando a pessoa escolhe
@@ -299,6 +440,61 @@ const TERMS = page("Termos de uso", `
   <a href="/privacidade">Política de privacidade</a></p>
 `);
 
+
+// Volta do login direto da Twitch. A Twitch só aceita endereço de
+// retorno https, então ela volta para cá com o token no FRAGMENTO
+// (#access_token=...&state=...). Fragmento nunca é enviado ao
+// servidor: esta página é só HTML+JS no navegador da pessoa, lê o
+// fragmento localmente e abre o aplicativo em
+// obslivevr://twitch-auth com o mesmo fragmento. Nada é guardado
+// aqui, nenhum token passa pelo Worker. Se o navegador bloquear a
+// abertura automática, fica o botão manual.
+const TWITCH_AUTH_PAGE = `<!doctype html><html lang="pt-BR"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Voltando ao OBS Live VR</title>
+<style>${PAGE_STYLE}
+.botao{display:block;text-align:center;background:#7b3fe4;color:#fff;
+font-weight:700;font-size:1.2rem;padding:1rem;border-radius:14px;
+text-decoration:none;margin:1.2rem 0}</style></head>
+<body><main>
+<h1>OBS Live VR</h1>
+<p id="msg">Login da Twitch recebido. Voltando ao aplicativo...</p>
+<a id="voltar" class="botao" href="obslivevr://twitch-auth">Voltar ao OBS Live VR</a>
+<p>Se o aplicativo não abrir sozinho, toque no botão roxo acima.</p>
+<script>
+(function () {
+  var hash = window.location.hash || "";
+  var query = window.location.search || "";
+  var destino = "obslivevr://twitch-auth" + hash;
+  var botao = document.getElementById("voltar");
+  botao.href = destino;
+  if (hash.indexOf("access_token=") >= 0) {
+    // Limpa o token da barra de endereço antes de sair da página.
+    try { history.replaceState(null, "", window.location.pathname); } catch (e) {}
+    setTimeout(function () { window.location.href = destino; }, 600);
+  } else {
+    document.getElementById("msg").textContent =
+      "A Twitch não liberou a entrada" +
+      (query ? " (" + decodeURIComponent(query.replace(/^[?]/, "")) + ")" : "") +
+      ". Volte ao aplicativo e tente de novo, ou use entrar com código.";
+  }
+})();
+</script>
+</main></body></html>`;
+
+function twitchAuthPage() {
+  return new Response(TWITCH_AUTH_PAGE, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -309,11 +505,17 @@ export default {
       return html(PRIVACY);
     }
     if (pathname === "/termos" && request.method === "GET") return html(TERMS);
+    if (pathname === "/twitch-auth" && request.method === "GET") {
+      return twitchAuthPage();
+    }
     if (pathname === "/health" && request.method === "GET") {
       return json({ ok: true, configured: configured(env) });
     }
     if (pathname.startsWith("/auth/")) {
       return handleAuth(request, env, pathname);
+    }
+    if (pathname.startsWith("/live/")) {
+      return handleLive(request, env, pathname);
     }
     return json({ error: "nao_encontrado" }, 404);
   },
