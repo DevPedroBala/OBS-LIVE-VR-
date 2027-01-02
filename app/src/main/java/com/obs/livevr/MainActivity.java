@@ -117,6 +117,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private CheckBox cbYoutube;
     private CheckBox cbTwitch;
     private CheckBox cbTiktok;
+    private CheckBox cbKick;
     private TextView tvPlatformHint;
     private RadioButton rbAudioMix;
     private RadioButton rbAudioMic;
@@ -135,6 +136,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private EditText etTiktokServer;
     private EditText etTiktokKey;
     private EditText etTiktokUser;
+    private EditText etKickServer;
+    private EditText etKickKey;
+    private EditText etKickUser;
     private TwitchAuth twitchAuth;
     private Button btTwitchLogin;
     private TextView tvTwitchStatus;
@@ -157,6 +161,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private android.view.View ytAccountSection;
     private android.view.View twitchAccountSection;
     private android.view.View tiktokAccountSection;
+    private android.view.View kickAccountSection;
     private android.view.View cardAccount;
     private android.view.View cardManual;
     private TextView tvAccountTitle;
@@ -369,7 +374,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         cbYoutube = platformCheck("▶  YouTube");
         cbTwitch = platformCheck("◉  Twitch");
         cbTiktok = platformCheck("♪  TikTok");
-        for (CheckBox cb : new CheckBox[]{cbYoutube, cbTwitch, cbTiktok}) {
+        cbKick = platformCheck("K  Kick");
+        for (CheckBox cb : new CheckBox[]{cbYoutube, cbTwitch, cbTiktok, cbKick}) {
             cb.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             platform.addView(cb);
@@ -378,7 +384,8 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         cbYoutube.setChecked(prefs.getBoolean("plat_youtube", oldYoutube));
         cbTwitch.setChecked(prefs.getBoolean("plat_twitch", !oldYoutube));
         cbTiktok.setChecked(prefs.getBoolean("plat_tiktok", false));
-        for (CheckBox cb : new CheckBox[]{cbYoutube, cbTwitch, cbTiktok}) {
+        cbKick.setChecked(prefs.getBoolean("plat_kick", false));
+        for (CheckBox cb : new CheckBox[]{cbYoutube, cbTwitch, cbTiktok, cbKick}) {
             cb.setOnCheckedChangeListener((v, checked) -> refreshPlatform());
         }
         platformCard.addView(platform);
@@ -435,15 +442,18 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         LinearLayout twitchSection = new LinearLayout(this);
         twitchSection.setOrientation(LinearLayout.VERTICAL);
         twitchAccountSection = twitchSection;
-        twitchSection.addView(label("Entre com a sua conta da Twitch e "
-                + "o aplicativo pega a chave sozinho, sem colar nada. "
-                + "O login abre um código para digitar em "
-                + "twitch.tv/activate, igual ao login do YouTube. "
-                + "Se preferir, continue colando a chave manual mais "
-                + "abaixo.", 15, Color.LTGRAY));
-        btTwitchLogin = button("Entrar com a conta da Twitch");
+        twitchSection.addView(label("Toque em Entrar com a Twitch: "
+                + "abre a tela oficial da Twitch aqui no Quest, você "
+                + "digita seu login e sua senha LA, na página da "
+                + "Twitch, e volta conectado. Sua senha nunca é "
+                + "digitada nem guardada neste aplicativo. Depois o "
+                + "aplicativo pega a chave sozinho, sem colar nada.", 15, Color.LTGRAY));
+        btTwitchLogin = button("Entrar com a Twitch");
         btTwitchLogin.setOnClickListener(v -> startTwitchLogin());
         twitchSection.addView(btTwitchLogin);
+        Button btTwitchCode = button("Alternativa: entrar com código");
+        btTwitchCode.setOnClickListener(v -> startTwitchCodeLogin());
+        twitchSection.addView(btTwitchCode);
         tvTwitchStatus = label("", 15, Color.LTGRAY);
         twitchSection.addView(tvTwitchStatus);
         twitchSection.addView(label("ID do aplicativo da Twitch "
@@ -533,6 +543,48 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         fieldStyle(etTiktokUser);
         tiktokSection.addView(etTiktokUser, matchWrap());
         accountCard.addView(tiktokSection);
+
+        LinearLayout kickSection = new LinearLayout(this);
+        kickSection.setOrientation(LinearLayout.VERTICAL);
+        kickAccountSection = kickSection;
+        kickSection.addView(label("Na Kick a live entra com servidor "
+                + "+ chave do seu painel da Kick (Configurações > "
+                + "Transmissão / Stream). O servidor já vem preenchido; "
+                + "cole só a chave. Fica salva só neste Quest. O login "
+                + "oficial da Kick exige um segredo de aplicativo que "
+                + "não pode ficar dentro de um app público, por isso "
+                + "aqui é com a chave, igual ao TikTok.", 15, Color.LTGRAY));
+        kickSection.addView(label("Servidor da Kick (RTMPS):", 16, Color.WHITE));
+        etKickServer = new EditText(this);
+        etKickServer.setHint("Servidor da Kick");
+        etKickServer.setTextColor(Color.WHITE);
+        etKickServer.setHintTextColor(Color.GRAY);
+        etKickServer.setTextSize(16);
+        etKickServer.setText(prefs.getString("kick_server",
+                "rtmps://fa723fc1b171.global-contribute.live-video.net:443/app"));
+        fieldStyle(etKickServer);
+        kickSection.addView(etKickServer, matchWrap());
+        kickSection.addView(label("Chave de transmissão da Kick:", 16, Color.WHITE));
+        etKickKey = new EditText(this);
+        etKickKey.setHint("Chave da Kick (fica só neste aparelho)");
+        etKickKey.setTextColor(Color.WHITE);
+        etKickKey.setHintTextColor(Color.GRAY);
+        etKickKey.setTextSize(18);
+        etKickKey.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etKickKey.setText(prefs.getString("kick_key", ""));
+        fieldStyle(etKickKey);
+        kickSection.addView(etKickKey, matchWrap());
+        kickSection.addView(label("Seu usuário na Kick (opcional):", 16, Color.WHITE));
+        etKickUser = new EditText(this);
+        etKickUser.setHint("Ex.: pedrobalavr (sem o @)");
+        etKickUser.setTextColor(Color.WHITE);
+        etKickUser.setHintTextColor(Color.GRAY);
+        etKickUser.setTextSize(18);
+        etKickUser.setText(prefs.getString("kick_user", ""));
+        fieldStyle(etKickUser);
+        kickSection.addView(etKickUser, matchWrap());
+        accountCard.addView(kickSection);
         pageConta.addView(accountCard);
 
         LinearLayout shareCard = card();
@@ -1016,8 +1068,9 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         // seguem normais). Voltando do login direto, sem abertura.
         boolean fromDirectLogin = getIntent() != null
                 && getIntent().getData() != null
-                && GoogleConfig.DIRECT_REDIRECT_SCHEME.equals(
-                getIntent().getData().getScheme());
+                && (GoogleConfig.DIRECT_REDIRECT_SCHEME.equals(
+                getIntent().getData().getScheme())
+                || "obslivevr".equals(getIntent().getData().getScheme()));
         if (!fromDirectLogin) {
             LinearLayout splash = new LinearLayout(this);
             splash.setOrientation(LinearLayout.VERTICAL);
@@ -1104,6 +1157,21 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     private void handleDirectLoginIntent(Intent intent) {
         if (intent == null || intent.getData() == null) return;
         Uri data = intent.getData();
+        if ("obslivevr".equals(data.getScheme())) {
+            if (tvTwitchStatus != null) {
+                tvTwitchStatus.setText("Voltou da Twitch, concluindo a entrada...");
+            }
+            twitchAuth.handleDirectRedirect(data, (ok, message) ->
+                    runOnUiThread(() -> {
+                        if (tvTwitchStatus != null) tvTwitchStatus.setText(message);
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                        if (ok && etChannel.getText().toString().trim().isEmpty()) {
+                            etChannel.setText(twitchAuth.loginName());
+                        }
+                        refreshTwitchAccount();
+                    }));
+            return;
+        }
         if (!GoogleConfig.DIRECT_REDIRECT_SCHEME.equals(data.getScheme())) {
             return;
         }
@@ -1239,7 +1307,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     + twitchAuth.displayName()
                     + ". Na live, a chave entra automática.");
         } else {
-            btTwitchLogin.setText("Entrar com a conta da Twitch");
+            btTwitchLogin.setText("Entrar com a Twitch");
             tvTwitchStatus.setText(twitchAuth.hasClientId()
                     ? "Sem conta conectada. Toque para entrar, ou cole "
                     + "a chave manual abaixo."
@@ -1261,25 +1329,58 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             return;
         }
         if (!twitchAuth.hasClientId()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Configuração única da Twitch")
-                    .setMessage("A Twitch exige registrar o aplicativo "
-                            + "uma vez (grátis, 2 minutos):\n\n"
-                            + "1. No celular ou computador, abra "
-                            + "dev.twitch.tv e entre com sua conta.\n"
-                            + "2. Toque em Your Console > Register "
-                            + "Your Application.\n"
-                            + "3. Nome: OBS Live VR. OAuth Redirect "
-                            + "URL: https://www.twitch.tv/activate. "
-                            + "Categoria: Broadcasting Suite.\n"
-                            + "4. Copie o Client ID que aparecer e "
-                            + "cole no campo ID do aplicativo da "
-                            + "Twitch aqui na página Conta.\n\n"
-                            + "É só o ID público — nunca cole segredo "
-                            + "(Client Secret) em lugar nenhum. Depois "
-                            + "disso, toque em Entrar de novo.")
-                    .setPositiveButton("Entendi", null)
-                    .show();
+            showTwitchSetupDialog();
+            return;
+        }
+        tvTwitchStatus.setText("Abrindo a tela oficial da Twitch. "
+                + "Digite seu login e senha lá, na página da Twitch.");
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse(twitchAuth.directLoginUrl())));
+        } catch (Exception e) {
+            tvTwitchStatus.setText("Não consegui abrir o navegador. "
+                    + "Use a alternativa de entrar com código.");
+        }
+    }
+
+    private void showTwitchSetupDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Configuração única da Twitch")
+                .setMessage("A Twitch exige registrar o aplicativo "
+                        + "uma vez (grátis, 2 minutos):\n\n"
+                        + "1. No celular ou computador, abra "
+                        + "dev.twitch.tv e entre com sua conta.\n"
+                        + "2. Toque em Your Console > Register "
+                        + "Your Application.\n"
+                        + "3. Nome: OBS Live VR. Categoria: "
+                        + "Broadcasting Suite.\n"
+                        + "4. Em OAuth Redirect URLs, coloque estas "
+                        + "duas linhas:\n"
+                        + "obslivevr://twitch-auth\n"
+                        + "https://www.twitch.tv/activate\n"
+                        + "5. Copie o Client ID que aparecer e cole "
+                        + "no campo ID do aplicativo da Twitch aqui "
+                        + "na página Conta.\n\n"
+                        + "É só o ID público — nunca cole segredo "
+                        + "(Client Secret) em lugar nenhum. Depois "
+                        + "disso, toque em Entrar com a Twitch: abre "
+                        + "a tela oficial dela para você digitar "
+                        + "login e senha lá.")
+                .setPositiveButton("Entendi", null)
+                .show();
+    }
+
+    private void startTwitchCodeLogin() {
+        savePrefs();
+        if (twitchLoggedIn()) {
+            twitchAuth.signOut();
+            refreshTwitchAccount();
+            Toast.makeText(this, "Conta da Twitch desconectada.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (!twitchAuth.hasClientId()) {
+            showTwitchSetupDialog();
             return;
         }
         tvTwitchStatus.setText("Pedindo o código de login à Twitch...");
@@ -1804,6 +1905,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .putBoolean("plat_youtube", cbYoutube.isChecked())
                 .putBoolean("plat_twitch", cbTwitch.isChecked())
                 .putBoolean("plat_tiktok", cbTiktok.isChecked())
+                .putBoolean("plat_kick", cbKick.isChecked())
+                .putString("kick_server", etKickServer.getText().toString().trim())
+                .putString("kick_key", etKickKey.getText().toString().trim())
+                .putString("kick_user", etKickUser.getText().toString().trim())
                 .putString("tiktok_server",
                         etTiktokServer.getText().toString().trim())
                 .putString("tiktok_key",
@@ -2100,9 +2205,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             return;
         }
         if (requestCode == REQ_CAPTURE_LIVE && !cbYoutube.isChecked()
-                && !cbTwitch.isChecked() && !cbTiktok.isChecked()) {
+                && !cbTwitch.isChecked() && !cbTiktok.isChecked()
+                && !cbKick.isChecked()) {
             Toast.makeText(this, "Marque pelo menos um lugar para a "
-                    + "live: YouTube, Twitch ou TikTok.",
+                    + "live: YouTube, Twitch, TikTok ou Kick.",
                     Toast.LENGTH_LONG).show();
             showPage(1);
             return;
@@ -2156,6 +2262,15 @@ public class MainActivity extends Activity implements ChatReader.Listener {
             Toast.makeText(this, "Cole o servidor e a chave nova do "
                     + "TikTok na página Conta primeiro (a chave muda "
                     + "a cada live).", Toast.LENGTH_LONG).show();
+            showPage(1);
+            return;
+        }
+        if (requestCode == REQ_CAPTURE_LIVE && cbKick.isChecked()
+                && (etKickServer.getText().toString().trim().isEmpty()
+                || etKickKey.getText().toString().trim().isEmpty())) {
+            Toast.makeText(this, "Cole a chave da Kick na página Conta "
+                    + "primeiro (o servidor já vem preenchido).",
+                    Toast.LENGTH_LONG).show();
             showPage(1);
             return;
         }
@@ -2268,12 +2383,22 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 // servidor da lista so aceita YouTube/Twitch por
                 // enquanto.
             }
+            if (cbKick.isChecked()) {
+                String server = etKickServer.getText().toString().trim();
+                String key = etKickKey.getText().toString().trim();
+                if (!server.endsWith("/") && !key.startsWith("/")) server += "/";
+                urls.add(server + key);
+                names.add("Kick");
+                // Presença da Kick ainda não entra na lista: o servidor
+                // da lista só aceita YouTube/Twitch por enquanto.
+            }
             svc.putExtra("urls", urls.toArray(new String[0]));
             svc.putExtra("names", names.toArray(new String[0]));
             // Em pe (9:16) so quando a live e so no TikTok; junto
             // com os outros, o codificador unico fica deitado.
             svc.putExtra("vertical", cbTiktok.isChecked()
-                    && !cbYoutube.isChecked() && !cbTwitch.isChecked());
+                    && !cbYoutube.isChecked() && !cbTwitch.isChecked()
+                    && !cbKick.isChecked());
             if (!presence.isEmpty()) {
                 LivePresence.beginMultiple(presence, showInList);
             }
@@ -2716,18 +2841,22 @@ public class MainActivity extends Activity implements ChatReader.Listener {
     // que é só do YouTube (login, nome/descrição/capa, chave manual) e
     // mostra o que é da Twitch (canal + chave).
     private void refreshPlatform() {
-        if (cbYoutube == null || cbTwitch == null || cbTiktok == null) {
+        if (cbYoutube == null || cbTwitch == null || cbTiktok == null
+                || cbKick == null) {
             return;
         }
         boolean youtube = cbYoutube.isChecked();
         boolean twitch = cbTwitch.isChecked();
         boolean tiktok = cbTiktok.isChecked();
+        boolean kick = cbKick.isChecked();
         styleCheck(cbYoutube, Color.rgb(150, 20, 35),
                 Color.rgb(255, 90, 110));
         styleCheck(cbTwitch, Color.rgb(80, 40, 150),
                 Color.rgb(190, 140, 255));
         styleCheck(cbTiktok, Color.rgb(10, 90, 100),
                 Color.rgb(80, 225, 235));
+        styleCheck(cbKick, Color.rgb(20, 90, 20),
+                Color.rgb(120, 255, 120));
         if (ytAccountSection != null) {
             ytAccountSection.setVisibility(youtube
                     ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -2738,6 +2867,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
         }
         if (tiktokAccountSection != null) {
             tiktokAccountSection.setVisibility(tiktok
+                    ? android.view.View.VISIBLE : android.view.View.GONE);
+        }
+        if (kickAccountSection != null) {
+            kickAccountSection.setVisibility(kick
                     ? android.view.View.VISIBLE : android.view.View.GONE);
         }
         if (tvAccountTitle != null) {
@@ -2756,7 +2889,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                     ? android.view.View.VISIBLE : android.view.View.GONE);
         }
         int count = (youtube ? 1 : 0) + (twitch ? 1 : 0)
-                + (tiktok ? 1 : 0);
+                + (tiktok ? 1 : 0) + (kick ? 1 : 0);
         if (tvPlatformHint != null) {
             tvPlatformHint.setText(count == 0
                     ? "Marque pelo menos um lugar para fazer live."
@@ -2783,6 +2916,10 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 if (where.length() > 0) where.append(" + ");
                 where.append("TIKTOK");
             }
+            if (kick) {
+                if (where.length() > 0) where.append(" + ");
+                where.append("KICK");
+            }
             btStart.setText(where.length() == 0
                     ? "▶  INICIAR LIVE"
                     : "▶  INICIAR LIVE: " + where);
@@ -2793,6 +2930,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                 .putBoolean("plat_youtube", youtube)
                 .putBoolean("plat_twitch", twitch)
                 .putBoolean("plat_tiktok", tiktok)
+                .putBoolean("plat_kick", kick)
                 .apply();
     }
 

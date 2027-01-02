@@ -39,6 +39,14 @@
                 <data android:scheme="com.googleusercontent.apps.493466570935-6qqhvhbtjhsqp8abtnasnjpso2rftap8"
                     android:path="/oauth2redirect" />
             </intent-filter>
+            <!-- Volta do login direto da Twitch: tela oficial dela no
+                 navegador redireciona para ca com o token. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="obslivevr" android:host="twitch-auth" />
+            </intent-filter>
         </activity>
         <!-- Painel pequeno só com o chat, em janela separada do painel
              principal, para deixar ao lado do jogo no Quest. -->

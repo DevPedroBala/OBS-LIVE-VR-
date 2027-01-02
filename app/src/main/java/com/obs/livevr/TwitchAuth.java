@@ -2,6 +2,7 @@ package com.obs.livevr;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.Uri;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -164,6 +165,65 @@ public class TwitchAuth {
                         + e.getMessage());
             }
         }, "twitch-login").start();
+    }
+
+    // Login direto: abre a tela oficial da Twitch no navegador do
+    // Quest (login e senha digitados la, nunca neste app) e a volta
+    // chega em obslivevr://twitch-auth com o token. Fluxo implicito
+    // da Twitch: sem segredo nenhum no aplicativo.
+    public String directLoginUrl() throws Exception {
+        String state = Long.toHexString(System.nanoTime())
+                + Long.toHexString(Double.doubleToLongBits(Math.random()));
+        prefs().edit().putString("twitch_oauth_state", state).apply();
+        return "https://id.twitch.tv/oauth2/authorize?response_type=token"
+                + "&client_id=" + enc(clientId())
+                + "&redirect_uri=" + enc("obslivevr://twitch-auth")
+                + "&scope=" + enc(SCOPES)
+                + "&state=" + enc(state);
+    }
+
+    public void handleDirectRedirect(Uri data, Callback callback) {
+        new Thread(() -> {
+            try {
+                String fragment = data.getFragment() == null ? "" : data.getFragment();
+                java.util.Map<String, String> params = new java.util.HashMap<>();
+                for (String pair : fragment.split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) {
+                        params.put(pair.substring(0, eq),
+                                java.net.URLDecoder.decode(
+                                        pair.substring(eq + 1), "UTF-8"));
+                    }
+                }
+                String expected = prefs().getString("twitch_oauth_state", "");
+                if (!expected.isEmpty()
+                        && !expected.equals(params.get("state"))) {
+                    callback.onResult(false, "A volta do login da Twitch "
+                            + "não conferiu. Toque em Entrar de novo.");
+                    return;
+                }
+                String token = params.get("access_token");
+                if (token == null || token.isEmpty()) {
+                    callback.onResult(false, "A Twitch não liberou a "
+                            + "entrada. Confira se o endereço "
+                            + "obslivevr://twitch-auth está nas OAuth "
+                            + "Redirect URLs do aplicativo em "
+                            + "dev.twitch.tv, ou use entrar com código.");
+                    return;
+                }
+                prefs().edit()
+                        .putString("twitch_access_token", token)
+                        .remove("twitch_refresh_token")
+                        .remove("twitch_oauth_state")
+                        .apply();
+                fetchMeBlocking();
+                callback.onResult(true, "Conta da Twitch conectada: "
+                        + displayName());
+            } catch (Exception e) {
+                callback.onResult(false, "Erro ao concluir o login da "
+                        + "Twitch: " + e.getMessage());
+            }
+        }, "twitch-direct").start();
     }
 
     public void cancelLogin() {
