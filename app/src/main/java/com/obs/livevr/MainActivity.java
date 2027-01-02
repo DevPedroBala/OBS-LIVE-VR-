@@ -1540,7 +1540,7 @@ public class MainActivity extends Activity implements ChatReader.Listener {
                         + "Broadcasting Suite.\n"
                         + "4. Em OAuth Redirect URLs, coloque estas "
                         + "duas linhas:\n"
-                        + "obslivevr://twitch-auth\n"
+                        + "https://obs-live-vr-auth.domsshub.workers.dev/twitch-auth\n"
                         + "https://www.twitch.tv/activate\n"
                         + "5. Copie o Client ID que aparecer e cole "
                         + "no campo ID do aplicativo da Twitch aqui "

@@ -168,16 +168,20 @@ public class TwitchAuth {
     }
 
     // Login direto: abre a tela oficial da Twitch no navegador do
-    // Quest (login e senha digitados la, nunca neste app) e a volta
-    // chega em obslivevr://twitch-auth com o token. Fluxo implicito
-    // da Twitch: sem segredo nenhum no aplicativo.
+    // Quest (login e senha digitados la, nunca neste app). A Twitch
+    // so aceita endereco de retorno https, entao a volta passa pela
+    // pagina do nosso servidor (que so repassa o fragmento, sem
+    // guardar token) e ela abre o app em obslivevr://twitch-auth.
+    // Fluxo implicito da Twitch: sem segredo nenhum no aplicativo.
+    public static final String DIRECT_REDIRECT_URI =
+            "https://obs-live-vr-auth.domsshub.workers.dev/twitch-auth";
     public String directLoginUrl() throws Exception {
         String state = Long.toHexString(System.nanoTime())
                 + Long.toHexString(Double.doubleToLongBits(Math.random()));
         prefs().edit().putString("twitch_oauth_state", state).apply();
         return "https://id.twitch.tv/oauth2/authorize?response_type=token"
                 + "&client_id=" + enc(clientId())
-                + "&redirect_uri=" + enc("obslivevr://twitch-auth")
+                + "&redirect_uri=" + enc(DIRECT_REDIRECT_URI)
                 + "&scope=" + enc(SCOPES)
                 + "&state=" + enc(state);
     }
@@ -206,7 +210,7 @@ public class TwitchAuth {
                 if (token == null || token.isEmpty()) {
                     callback.onResult(false, "A Twitch não liberou a "
                             + "entrada. Confira se o endereço "
-                            + "obslivevr://twitch-auth está nas OAuth "
+                            + DIRECT_REDIRECT_URI + " está nas OAuth "
                             + "Redirect URLs do aplicativo em "
                             + "dev.twitch.tv, ou use entrar com código.");
                     return;
